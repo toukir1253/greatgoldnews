@@ -7,9 +7,52 @@ async function telegramSend(env, chatId, text) {
   if (!response.ok) throw new Error("Telegram sendMessage failed");
 }
 
+async function telegramSendKeyboard(env, chatId, text, replyMarkup) {
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true, reply_markup: replyMarkup })
+  });
+  if (!response.ok) throw new Error("Telegram sendMessage failed");
+}
+
+// V2.16: answer a callback query (clears the loading spinner). Best effort —
+// never throws, so a failed answer cannot break the rest of the handling.
+async function telegramAnswerCallback(env, callbackQueryId, text) {
+  try {
+    await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/answerCallbackQuery`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ callback_query_id: callbackQueryId, ...(text ? { text } : {}) })
+    });
+  } catch (e) {
+    console.log("answerCallbackQuery failed:", e);
+  }
+}
+
+async function telegramEdit(env, chatId, messageId, text) {
+  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/editMessageText`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ chat_id: chatId, message_id: messageId, text, disable_web_page_preview: true })
+  });
+  if (!response.ok) throw new Error("Telegram editMessageText failed");
+}
+
+// Edit the picker message; if the edit fails (message deleted/expired),
+// fall back to sending a new message so the user still gets the result.
+async function editOrSend(env, chatId, messageId, text) {
+  try {
+    await telegramEdit(env, chatId, messageId, text);
+  } catch (e) {
+    console.log("editMessageText failed, sending new message:", e);
+    await telegramSend(env, chatId, text);
+  }
+}
+
 // Pair handling (V2.15): all commands accept an optional pair argument,
 // e.g. /price BTCUSD, /forecast EURUSD, /signal XAUUSD. Case-insensitive.
-// No pair = gold (XAUUSD), exactly as before.
+// V2.16: no pair = show the inline-keyboard pair picker instead of gold.
 const PAIRS = {
   XAUUSD: { bn: "সোনা", emoji: "🥇", title: "GOLD PRICE", spotLabel: "স্পট (XAU/USD)" },
   XAGUSD: { bn: "সিলভার", emoji: "🥈", title: "SILVER PRICE", spotLabel: "স্পট (XAG/USD)" },
@@ -24,6 +67,22 @@ const PAIR_ALIASES = { GOLD: "XAUUSD", SILVER: "XAGUSD", USOIL: "WTI", OIL: "WTI
 // gold-api.com spot + Yahoo futures instead; see the price handler).
 const YAHOO_TICKER = { WTI: "CL=F", BTCUSD: "BTC-USD", GBPUSD: "GBPUSD=X", USDJPY: "USDJPY=X", EURUSD: "EURUSD=X" };
 const PRICE_DECIMALS = { WTI: 2, BTCUSD: 2, GBPUSD: 4, USDJPY: 3, EURUSD: 4 };
+
+// V2.16: picker labels + keyboard. callback_data is `command:PAIR`
+// (e.g. price:BTCUSD) or `command:ALL` — always well under Telegram's
+// 64-byte callback_data limit.
+const COMMAND_LABELS = { signal: "সিগন্যাল", price: "লাইভ দাম", news: "নিউজ", performance: "পারফরম্যান্স", calendar: "ক্যালেন্ডার", forecast: "ফোরকাস্ট", analysis: "অ্যানালাইসিস" };
+const PICKER_COMMANDS = ["signal", "price", "news", "performance", "calendar", "forecast", "analysis"];
+
+function pairKeyboard(command) {
+  const keys = Object.keys(PAIRS);
+  const rows = [];
+  for (let i = 0; i < keys.length; i += 2) {
+    rows.push(keys.slice(i, i + 2).map(p => ({ text: `${PAIRS[p].emoji} ${PAIRS[p].bn}`, callback_data: `${command}:${p}` })));
+  }
+  rows.push([{ text: "📋 সবগুলো", callback_data: `${command}:ALL` }]);
+  return { inline_keyboard: rows };
+}
 
 function normalizePair(raw) {
   if (!raw) return null;
@@ -56,10 +115,112 @@ async function yahooMeta(ticker) {
   return null;
 }
 
+// V2.16: core price data for one pair, shared by the typed /price path,
+// the picker callback path and the সবগুলো view. Returns one of:
+//   { header, compact, lines, footer } — success (compact = one short line
+//     for the সবগুলো view; lines = full detail lines for the single view)
+//   { text } — gold fast path failed completely (ready-to-send error text)
+//   { dispatch: true } — non-gold fast path failed; use GitHub dispatch
+async function priceCore(pair) {
+  if (pair === "XAUUSD" || pair === "XAGUSD") {
+    const isGold = pair === "XAUUSD";
+    const sym = isGold ? "XAU" : "XAG";
+    const futTicker = isGold ? "GC=F" : "SI=F";
+    const info = PAIRS[pair];
+    const [spotRes, futRes] = await Promise.all([
+      fetch(`https://api.gold-api.com/price/${sym}`, { headers: { accept: "application/json" } }),
+      fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${futTicker}?range=5d&interval=1d`, { headers: { "user-agent": "Mozilla/5.0" } })
+    ]);
+    let spot = null;
+    if (spotRes.ok) {
+      const s = await spotRes.json().catch(() => null);
+      if (s && typeof s.price === "number") spot = s.price;
+    }
+    let fut = null, prevClose = null;
+    if (futRes.ok) {
+      const f = await futRes.json().catch(() => null);
+      const meta = f && f.chart && f.chart.result && f.chart.result[0] && f.chart.result[0].meta;
+      if (meta && typeof meta.regularMarketPrice === "number") {
+        fut = meta.regularMarketPrice;
+        prevClose = meta.chartPreviousClose || meta.previousClose || null;
+      }
+    }
+    if (spot === null && fut === null) {
+      if (isGold) return { text: `${info.emoji} ${info.title}\nলাইভ দাম পাওয়া যায়নি — স্পট ও Yahoo ফিড দুটোই চেক করো।` };
+      // Silver fast path failed — fall back to the GitHub dispatch path.
+      return { dispatch: true };
+    }
+    const lines = [];
+    if (spot !== null) lines.push(`${info.spotLabel}: ${spot.toFixed(2)}`);
+    else lines.push("স্পট পাওয়া যায়নি — ফিউচার দেখানো হচ্ছে।");
+    if (fut !== null) lines.push(`ফিউচার (${futTicker}): ${fut.toFixed(2)}`);
+    if (fut !== null && prevClose) lines.push(`গতকালের ক্লোজ থেকে (ফিউচার): ${((fut / prevClose - 1) * 100).toFixed(2)}%`);
+    const compactParts = [];
+    if (spot !== null) compactParts.push(`স্পট ${spot.toFixed(2)}`);
+    if (fut !== null) compactParts.push(`ফিউচার ${fut.toFixed(2)}`);
+    return { header: `${info.emoji} ${info.title}`, compact: compactParts.join(" · "), lines, footer: "স্পট = MT5-এর দাম; ফিউচার সাধারণত স্পটের চেয়ে একটু বেশি থাকে।" };
+  }
+
+  // WTI, BTCUSD, GBPUSD, USDJPY, EURUSD: Yahoo Finance chart API.
+  const info = PAIRS[pair];
+  const quote = await yahooMeta(YAHOO_TICKER[pair]);
+  if (!quote) return { dispatch: true };
+  const lines = [`${info.spotLabel}: ${quote.price.toFixed(PRICE_DECIMALS[pair])}`];
+  let compact = quote.price.toFixed(PRICE_DECIMALS[pair]);
+  if (quote.prevClose) {
+    const pct = ((quote.price / quote.prevClose - 1) * 100).toFixed(2);
+    lines.push(`গতকালের ক্লোজ থেকে: ${pct}%`);
+    compact += ` (${pct}%)`;
+  }
+  return { header: `${info.emoji} ${info.title}`, compact, lines, footer: "দাম Yahoo Finance থেকে; MT5-এর দামের সঙ্গে সামান্য পার্থক্য থাকতে পারে।" };
+}
+
+// Full single-pair price message (identical text to the pre-V2.16 /price
+// reply). Returns { text } or { dispatch: true } when the GitHub fallback
+// must be used. Never throws for fetch failures.
+async function buildPriceText(pair) {
+  try {
+    const res = await priceCore(pair);
+    if (res.dispatch) return { dispatch: true };
+    if (res.text) return { text: res.text };
+    const stamp = dhakaStamp();
+    return { text: [`${res.header} — ${stamp} (বাংলাদেশ)`, ...res.lines, res.footer].join("\n") };
+  } catch (e) {
+    console.log("Direct /price failed:", e);
+    if (pair === "XAUUSD") {
+      return { text: "🥇 GOLD PRICE\nলাইভ দাম পাওয়া যায়নি — একটু পরে আবার চেষ্টা করো।" };
+    }
+    // Non-gold pair: fall back to the GitHub dispatch path.
+    return { dispatch: true };
+  }
+}
+
+// সবগুলো view: one compact line per pair, best effort (a failed pair just
+// shows পাওয়া যায়নি; no GitHub dispatch from here).
+async function buildAllPricesText() {
+  const stamp = dhakaStamp();
+  const pairs = Object.keys(PAIRS);
+  const results = await Promise.all(pairs.map(p => priceCore(p).then(
+    r => ({ ok: true, ...r }),
+    () => ({ ok: false })
+  )));
+  const lines = [`📊 সব পেয়ারের দাম — ${stamp} (বাংলাদেশ)`];
+  pairs.forEach((p, i) => {
+    const info = PAIRS[p];
+    const r = results[i];
+    if (!r.ok || r.dispatch || r.text) lines.push(`${info.emoji} ${info.bn}: পাওয়া যায়নি`);
+    else lines.push(`${info.emoji} ${info.bn}: ${r.compact}`);
+  });
+  lines.push("স্পট = MT5-এর দাম; অন্যান্য দাম Yahoo Finance থেকে।");
+  return lines.join("\n");
+}
+
 // POST a manual-command dispatch to signal.yml. manual_pair is the
 // canonical pair when the user gave one, else "" (gold default).
-// Returns true on success; on failure it notifies the user and returns false.
-async function dispatchToGitHub(env, chatId, command, pair) {
+// Returns true on success. opts.quiet suppresses the worker's own
+// confirmation/error messages (the picker flow confirms via the edited
+// message instead); the typed-command path keeps the messages.
+async function dispatchToGitHub(env, chatId, command, pair, opts = {}) {
   const apiUrl = "https://api.github.com/repos/toukir1253/greatgoldnews/actions/workflows/signal.yml/dispatches";
   const gh = await fetch(apiUrl, {
     method: "POST",
@@ -76,7 +237,7 @@ async function dispatchToGitHub(env, chatId, command, pair) {
   if (!gh.ok) {
     const detail = await gh.text().catch(() => "");
     console.log("GitHub dispatch failed:", gh.status, detail.slice(0, 500));
-    await telegramSend(env, chatId, "⚠️ অনুরোধ চালু করা যায়নি। GitHub token, workflow permission বা Actions সেটিং পরীক্ষা করতে হবে।");
+    if (!opts.quiet) await telegramSend(env, chatId, "⚠️ অনুরোধ চালু করা যায়নি। GitHub token, workflow permission বা Actions সেটিং পরীক্ষা করতে হবে।");
     return false;
   }
 
@@ -85,8 +246,67 @@ async function dispatchToGitHub(env, chatId, command, pair) {
   let label;
   if (!pair || pair === "XAUUSD") label = goldLabels[command];
   else label = `${PAIRS[pair].bn} ${baseLabels[command]}`;
-  await telegramSend(env, chatId, `✅ ${label} অনুরোধ পেয়েছি। তৈরি হচ্ছে...`);
+  if (!opts.quiet) await telegramSend(env, chatId, `✅ ${label} অনুরোধ পেয়েছি। তৈরি হচ্ছে...`);
   return true;
+}
+
+const DISPATCH_FAILED_TEXT = "⚠️ অনুরোধ চালু করা যায়নি। GitHub token, workflow permission বা Actions সেটিং পরীক্ষা করতে হবে।";
+
+// V2.16: handle an inline-keyboard button tap (callback_query). The spinner
+// is answered first; then the command runs for the chosen pair and the
+// picker message is edited with the result (price) or a checking notice
+// (other commands — the result arrives as a separate bot message, as today).
+async function handleCallback(env, callback) {
+  const cqId = callback.id;
+  const msg = callback.message;
+  const chatId = msg && msg.chat ? String(msg.chat.id) : null;
+  const messageId = msg ? msg.message_id : null;
+  const data = String(callback.data || "");
+  const m = data.match(/^([a-z]+):([A-Z]+)$/);
+
+  // Same access rule as typed commands: private chat, allowed chat id.
+  const allowedIds = String(env.OWNER_CHAT_ID || "").split(",").map(s => s.trim()).filter(Boolean);
+  if (!chatId || !messageId || !msg || msg.chat.type !== "private" || !allowedIds.length || !allowedIds.includes(chatId)) {
+    await telegramAnswerCallback(env, cqId);
+    return;
+  }
+
+  if (!m || !PICKER_COMMANDS.includes(m[1]) || (m[2] !== "ALL" && !PAIRS[m[2]])) {
+    await telegramAnswerCallback(env, cqId, "❌ এই বাটনটা আর কাজ করছে না");
+    await editOrSend(env, chatId, messageId, "❌ এই বাটনটা আর কাজ করছে না — কমান্ডটা আবার লিখো (যেমন /price)।");
+    return;
+  }
+  const command = m[1];
+  const pairArg = m[2];
+  const pair = pairArg === "ALL" ? "ALL" : pairArg;
+  await telegramAnswerCallback(env, cqId);
+
+  if (command === "price") {
+    if (pair === "ALL") {
+      const text = await buildAllPricesText();
+      await editOrSend(env, chatId, messageId, text);
+      return;
+    }
+    const res = await buildPriceText(pair);
+    if (res.dispatch) {
+      await editOrSend(env, chatId, messageId, `⏳ ${PAIRS[pair].bn} দাম চেক করছি, একটু অপেক্ষা করো…`);
+      const ok = await dispatchToGitHub(env, chatId, "price", pair, { quiet: true });
+      if (!ok) await editOrSend(env, chatId, messageId, DISPATCH_FAILED_TEXT);
+      return;
+    }
+    await editOrSend(env, chatId, messageId, res.text);
+    return;
+  }
+
+  // signal / news / performance / calendar / forecast / analysis: dispatch
+  // to GitHub; the result arrives as a separate bot message, as today.
+  // ALL = "" (the command's default: signal checks all pairs via main(),
+  // news/performance/calendar give the general report, forecast/analysis
+  // give the gold chart).
+  const pairName = pair === "ALL" ? "সবগুলো" : PAIRS[pair].bn;
+  await editOrSend(env, chatId, messageId, `⏳ ${pairName} ${COMMAND_LABELS[command]} চেক করছি, একটু অপেক্ষা করো…`);
+  const ok = await dispatchToGitHub(env, chatId, command, pair === "ALL" ? "" : pair, { quiet: true });
+  if (!ok) await editOrSend(env, chatId, messageId, DISPATCH_FAILED_TEXT);
 }
 
 export default {
@@ -105,6 +325,12 @@ export default {
       update = await request.json();
     } catch {
       return new Response("Bad Request", { status: 400 });
+    }
+
+    // V2.16: inline-keyboard button taps arrive as callback_query.
+    if (update.callback_query) {
+      await handleCallback(env, update.callback_query);
+      return new Response("OK", { status: 200 });
     }
 
     const message = update.message;
@@ -138,8 +364,10 @@ export default {
     if (command === "analyses") command = "analysis";
 
     // Optional pair argument: the first word after the command, e.g. BTCUSD
-    // in "/price BTCUSD". No pair = gold (XAUUSD). Unknown pair = Bengali
-    // reply listing the valid pairs; nothing is dispatched.
+    // in "/price BTCUSD". Unknown pair = Bengali reply listing the valid
+    // pairs; nothing is dispatched.
+    // V2.16: no pair = show the inline-keyboard pair picker (7 pairs +
+    // সবগুলো) instead of defaulting to gold.
     const parts = text.split(/\s+/);
     const pairArg = parts.length > 1 ? parts[1] : null;
     let pair = "XAUUSD";
@@ -153,6 +381,10 @@ export default {
       pair = normalized;
       pairGiven = true;
     }
+    if (!pairGiven) {
+      await telegramSendKeyboard(env, chatId, `📋 ${COMMAND_LABELS[command]} — কোন পেয়ার দেখতে চাও?`, pairKeyboard(command));
+      return new Response("OK", { status: 200 });
+    }
 
     if (command === "price") {
       // V2.14: answer /price directly here — live spot XAU/USD from
@@ -161,88 +393,14 @@ export default {
       // V2.15: same fast pattern for silver (XAG + SI=F) and Yahoo chart
       // data for the other 5 pairs. If the fast fetch fails for a non-gold
       // pair, fall back to the GitHub dispatch path instead of failing.
-      const stamp = dhakaStamp();
-      const info = PAIRS[pair];
+      // V2.16: same text as before, built by buildPriceText.
       try {
-        if (pair === "XAUUSD") {
-          const [spotRes, futRes] = await Promise.all([
-            fetch("https://api.gold-api.com/price/XAU", { headers: { accept: "application/json" } }),
-            fetch("https://query1.finance.yahoo.com/v8/finance/chart/GC=F?range=5d&interval=1d", { headers: { "user-agent": "Mozilla/5.0" } })
-          ]);
-          let spot = null;
-          if (spotRes.ok) {
-            const s = await spotRes.json().catch(() => null);
-            if (s && typeof s.price === "number") spot = s.price;
-          }
-          let fut = null, prevClose = null;
-          if (futRes.ok) {
-            const f = await futRes.json().catch(() => null);
-            const meta = f && f.chart && f.chart.result && f.chart.result[0] && f.chart.result[0].meta;
-            if (meta && typeof meta.regularMarketPrice === "number") {
-              fut = meta.regularMarketPrice;
-              prevClose = meta.chartPreviousClose || meta.previousClose || null;
-            }
-          }
-          if (spot === null && fut === null) {
-            await telegramSend(env, chatId, "🥇 GOLD PRICE\nলাইভ দাম পাওয়া যায়নি — স্পট ও Yahoo ফিড দুটোই চেক করো।");
-            return new Response("OK", { status: 200 });
-          }
-          const lines = [`🥇 GOLD PRICE — ${stamp} (বাংলাদেশ)`];
-          if (spot !== null) lines.push(`স্পট (XAU/USD): ${spot.toFixed(2)}`);
-          else lines.push("স্পট পাওয়া যায়নি — ফিউচার দেখানো হচ্ছে।");
-          if (fut !== null) lines.push(`ফিউচার (GC=F): ${fut.toFixed(2)}`);
-          if (fut !== null && prevClose) lines.push(`গতকালের ক্লোজ থেকে (ফিউচার): ${((fut / prevClose - 1) * 100).toFixed(2)}%`);
-          lines.push("স্পট = MT5-এর দাম; ফিউচার সাধারণত স্পটের চেয়ে একটু বেশি থাকে।");
-          await telegramSend(env, chatId, lines.join("\n"));
-          return new Response("OK", { status: 200 });
-        }
-
-        if (pair === "XAGUSD") {
-          const [spotRes, futRes] = await Promise.all([
-            fetch("https://api.gold-api.com/price/XAG", { headers: { accept: "application/json" } }),
-            fetch("https://query1.finance.yahoo.com/v8/finance/chart/SI=F?range=5d&interval=1d", { headers: { "user-agent": "Mozilla/5.0" } })
-          ]);
-          let spot = null;
-          if (spotRes.ok) {
-            const s = await spotRes.json().catch(() => null);
-            if (s && typeof s.price === "number") spot = s.price;
-          }
-          let fut = null, prevClose = null;
-          if (futRes.ok) {
-            const f = await futRes.json().catch(() => null);
-            const meta = f && f.chart && f.chart.result && f.chart.result[0] && f.chart.result[0].meta;
-            if (meta && typeof meta.regularMarketPrice === "number") {
-              fut = meta.regularMarketPrice;
-              prevClose = meta.chartPreviousClose || meta.previousClose || null;
-            }
-          }
-          if (spot === null && fut === null) {
-            // Fast path failed — fall back to the GitHub dispatch path.
-            const ok = await dispatchToGitHub(env, chatId, "price", pair);
-            return new Response(ok ? "OK" : "GitHub dispatch failed", { status: ok ? 200 : 502 });
-          }
-          const lines = [`🥈 SILVER PRICE — ${stamp} (বাংলাদেশ)`];
-          if (spot !== null) lines.push(`স্পট (XAG/USD): ${spot.toFixed(2)}`);
-          else lines.push("স্পট পাওয়া যায়নি — ফিউচার দেখানো হচ্ছে।");
-          if (fut !== null) lines.push(`ফিউচার (SI=F): ${fut.toFixed(2)}`);
-          if (fut !== null && prevClose) lines.push(`গতকালের ক্লোজ থেকে (ফিউচার): ${((fut / prevClose - 1) * 100).toFixed(2)}%`);
-          lines.push("স্পট = MT5-এর দাম; ফিউচার সাধারণত স্পটের চেয়ে একটু বেশি থাকে।");
-          await telegramSend(env, chatId, lines.join("\n"));
-          return new Response("OK", { status: 200 });
-        }
-
-        // WTI, BTCUSD, GBPUSD, USDJPY, EURUSD: Yahoo Finance chart API.
-        const quote = await yahooMeta(YAHOO_TICKER[pair]);
-        if (!quote) {
-          // Fast path failed — fall back to the GitHub dispatch path.
+        const res = await buildPriceText(pair);
+        if (res.dispatch) {
           const ok = await dispatchToGitHub(env, chatId, "price", pair);
           return new Response(ok ? "OK" : "GitHub dispatch failed", { status: ok ? 200 : 502 });
         }
-        const lines = [`${info.emoji} ${info.title} — ${stamp} (বাংলাদেশ)`];
-        lines.push(`${info.spotLabel}: ${quote.price.toFixed(PRICE_DECIMALS[pair])}`);
-        if (quote.prevClose) lines.push(`গতকালের ক্লোজ থেকে: ${((quote.price / quote.prevClose - 1) * 100).toFixed(2)}%`);
-        lines.push("দাম Yahoo Finance থেকে; MT5-এর দামের সঙ্গে সামান্য পার্থক্য থাকতে পারে।");
-        await telegramSend(env, chatId, lines.join("\n"));
+        await telegramSend(env, chatId, res.text);
       } catch (e) {
         console.log("Direct /price failed:", e);
         if (pair === "XAUUSD") {
