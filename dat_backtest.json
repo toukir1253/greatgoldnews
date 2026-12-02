@@ -1,0 +1,90 @@
+{
+  "strategy": "DAT Unified Strategy (forex-strategy-unified.md)",
+  "timeframe": "M15 trigger, H4 trend filter",
+  "tp1_R": 1.5,
+  "tp2_R": 3.0,
+  "source": "forex-strategy-backtest/results.json (DAT Unified Strategy backtest, ~60 days, M15)",
+  "overall": {
+    "total_trades": 240,
+    "wins": 101,
+    "losses": 139,
+    "win_rate_pct": 42.1,
+    "total_net_R": 0.06,
+    "profit_factor": 1.0,
+    "avg_win_R": 1.38,
+    "avg_loss_R": -1.0,
+    "max_drawdown_R": 22.83
+  },
+  "per_pair": {
+    "XAUUSD": {
+      "instrument": "XAUUSD",
+      "ticker": "GC=F",
+      "total_trades": 34,
+      "wins": 13,
+      "losses": 21,
+      "win_rate_pct": 38.2,
+      "total_net_R": -2.06,
+      "profit_factor": 0.9,
+      "max_drawdown_R": 8.09
+    },
+    "XAGUSD": {
+      "instrument": "XAGUSD",
+      "ticker": "SI=F",
+      "total_trades": 38,
+      "wins": 17,
+      "losses": 21,
+      "win_rate_pct": 44.7,
+      "total_net_R": 0.25,
+      "profit_factor": 1.01,
+      "max_drawdown_R": 6.11
+    },
+    "WTI": {
+      "instrument": "WTI",
+      "ticker": "CL=F",
+      "total_trades": 31,
+      "wins": 17,
+      "losses": 14,
+      "win_rate_pct": 54.8,
+      "total_net_R": 6.9,
+      "profit_factor": 1.49,
+      "max_drawdown_R": 5.57
+    },
+    "BTCUSD": {
+      "instrument": "BTCUSD",
+      "ticker": "BTC-USD",
+      "total_trades": 48,
+      "wins": 23,
+      "losses": 25,
+      "win_rate_pct": 47.9,
+      "total_net_R": 6.73,
+      "profit_factor": 1.27,
+      "max_drawdown_R": 7.38
+    },
+    "GBPUSD": {
+      "instrument": "GBPUSD",
+      "ticker": "GBPUSD=X",
+      "total_trades": 44,
+      "wins": 17,
+      "losses": 27,
+      "win_rate_pct": 38.6,
+      "total_net_R": -3.85,
+      "profit_factor": 0.86,
+      "max_drawdown_R": 11.61
+    },
+    "USDJPY": {
+      "instrument": "USDJPY",
+      "ticker": "USDJPY=X",
+      "total_trades": 45,
+      "wins": 14,
+      "losses": 31,
+      "win_rate_pct": 31.1,
+      "total_net_R": -7.91,
+      "profit_factor": 0.73,
+      "max_drawdown_R": 14.68
+    }
+  },
+  "not_backtested": [
+    "EURUSD"
+  ],
+  "notes": "EURUSD was never backtested; it has no performance data. Overall: 240 trades, +0.06R, 42.1% win rate — break-even, NOT proven."
+}
