@@ -43,12 +43,17 @@ export default {
       return new Response("OK", { status: 200 });
     }
 
-    const commandMatch = text.match(/^\/(signal|price|news|performance|calendar|forecast|analysis)(?:@\w+)?(?:\s|$)/i);
+    // V2.12: accept the old misspelled menu entries as aliases — /fourcust
+    // means forecast and /analyses means analysis (the BotFather menu had
+    // these spellings). They are normalized to the correct command below.
+    const commandMatch = text.match(/^\/(signal|price|news|performance|calendar|forecast|fourcust|analysis|analyses)(?:@\w+)?(?:\s|$)/i);
     if (!commandMatch) {
       if (text.startsWith("/")) await telegramSend(env, chatId, "কমান্ড: /signal, /price, /news, /performance, /calendar, /forecast, /analysis");
       return new Response("OK", { status: 200 });
     }
-    const command = commandMatch[1].toLowerCase();
+    let command = commandMatch[1].toLowerCase();
+    if (command === "fourcust") command = "forecast";
+    if (command === "analyses") command = "analysis";
 
     const apiUrl = "https://api.github.com/repos/toukir1253/greatgoldnews/actions/workflows/signal.yml/dispatches";
     const gh = await fetch(apiUrl, {
