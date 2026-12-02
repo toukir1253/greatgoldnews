@@ -190,7 +190,7 @@ def test_push_ok_uses_git_no_gh_calls(tmp_path, _repo):
     work, remote = _repo
     log_file = tmp_path / "gh.log"
     _modify_state(work)
-    result = _run('bash scripts/save_state.sh "update V2.3 signal state" '
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
                   'sent_journal.jsonl state.json calendar_cache.json',
                   cwd=work, env=_save_env(tmp_path, remote, log_file))
     assert result.returncode == 0
@@ -207,7 +207,7 @@ def test_push_fails_fallback_uploads_journal_first(tmp_path, _repo):
         '"chats": {"111": "sent"}, "result": "sent", "error": null}\n',
         encoding="utf-8")
     _run("git remote remove origin", cwd=work)
-    result = _run('bash scripts/save_state.sh "update V2.3 signal state" '
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
                   'sent_journal.jsonl state.json calendar_cache.json',
                   cwd=work, env=_save_env(tmp_path, remote, log_file))
     assert result.returncode == 0, result.stdout + result.stderr
@@ -226,7 +226,7 @@ def test_push_fails_and_gh_fails_returns_nonzero(tmp_path, _repo):
     work, remote = _repo
     _modify_state(work)
     _run("git remote remove origin", cwd=work)
-    result = _run('bash scripts/save_state.sh "update V2.3 signal state" '
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
                   'sent_journal.jsonl state.json calendar_cache.json',
                   cwd=work, env=_save_env(
                       tmp_path, remote, extra={"FAKE_GH_FAIL": "1"}))
@@ -252,7 +252,7 @@ def test_remote_moved_fallback_refuses_to_overwrite(tmp_path, _repo):
     hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
     hook.chmod(0o755)
     log_file = tmp_path / "gh.log"
-    result = _run('bash scripts/save_state.sh "update V2.3 signal state" '
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
                   'sent_journal.jsonl state.json calendar_cache.json',
                   cwd=work, env=_save_env(tmp_path, remote, log_file))
     assert result.returncode != 0
@@ -266,7 +266,7 @@ def test_remote_moved_fallback_refuses_to_overwrite(tmp_path, _repo):
 def test_no_changes_no_commit_no_gh(tmp_path, _repo):
     work, remote = _repo
     log_file = tmp_path / "gh.log"
-    result = _run('bash scripts/save_state.sh "update V2.3 signal state" '
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
                   'sent_journal.jsonl state.json calendar_cache.json',
                   cwd=work, env=_save_env(tmp_path, remote, log_file))
     assert result.returncode == 0
@@ -290,7 +290,7 @@ def test_gh_missing_push_fails_returns_nonzero(tmp_path, _repo):
     env = {"PATH": str(bin_dir), "GITHUB_REPOSITORY": "toukir1253/greatgoldnews",
            "GH_TOKEN": "test-token", "SAVE_RETRY_DELAY": "0",
            "HOME": os.environ["HOME"]}
-    result = _run('bash scripts/save_state.sh "update V2.3 signal state" '
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
                   'sent_journal.jsonl state.json calendar_cache.json',
                   cwd=work, env=env)
     assert result.returncode != 0
@@ -305,7 +305,7 @@ def test_new_journal_created_via_fallback(tmp_path, _repo):
         '{"type": "x", "dedup_key": "k", "time": "t", "chats": {}, '
         '"result": "sent", "error": null}\n', encoding="utf-8")
     _run("git remote remove origin", cwd=work)
-    result = _run('bash scripts/save_state.sh "update V2.3 signal state" '
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
                   'sent_journal.jsonl state.json calendar_cache.json',
                   cwd=work, env=_save_env(tmp_path, remote, log_file))
     assert result.returncode == 0, result.stdout + result.stderr
