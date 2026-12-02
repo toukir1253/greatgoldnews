@@ -1,10 +1,22 @@
-// V2.18 Phase 5 item 3: every outbound fetch in the worker must carry a
-// timeout (via fetchWithTimeout). A hung upstream used to hang the worker
-// with no limit; now each call aborts after its budget.
+// V2.18 Phase 5 items 3 + 6: worker fetch timeouts and atomic dedup.
 //
-// The worker is plain ESM (export default) with no Workers-only globals
-// at import time, so it can be imported in Node after copying it to a
-// .mjs file. globalThis.fetch is stubbed per test.
+// Item 3: every outbound fetch in the worker must carry a timeout (via
+// fetchWithTimeout). A hung upstream used to hang the worker with no
+// limit; now each call aborts after its budget.
+//
+// Item 6: every Telegram update is claimed exactly once through a
+// Durable Object before processing. The claim is atomic because a DO
+// runs one request at a time (input-gate serialization) — KV
+// get-then-put cannot do this. Storage errors fail closed (HTTP 500,
+// nothing processed); a processing failure releases the claim so a
+// Telegram retry can run the update.
+//
+// The worker is plain ESM (export default + the Dedup class) with no
+// Workers-only globals at import time, so it can be imported in Node
+// after copying it to a .mjs file. globalThis.fetch is stubbed per
+// test; env.DEDUP is a fake namespace delegating to the REAL Dedup
+// class with an in-memory storage, serialized through a promise queue
+// exactly like a DO input gate.
 //
 // Run: node --test cloudflare-worker/worker.test.mjs
 import { test } from "node:test";
@@ -15,20 +27,65 @@ import { join } from "node:path";
 
 const WORKER_SRC = new URL("./index.js", import.meta.url);
 
-async function loadWorker() {
+async function loadWorkerModule() {
   const dir = mkdtempSync(join(tmpdir(), "greatgoldnews-worker-"));
   const mjs = join(dir, "worker.mjs");
   copyFileSync(WORKER_SRC, mjs);
-  const mod = await import(mjs);
-  return mod.default;
+  return import(mjs);
 }
 
-const ENV = {
-  TELEGRAM_TOKEN: "test-token",
-  TELEGRAM_WEBHOOK_SECRET: "secret",
-  OWNER_CHAT_ID: "111",
-  GITHUB_TOKEN: "gh-test",
-};
+function makeFakeCtx() {
+  const store = new Map();
+  return {
+    _store: store,
+    storage: {
+      get: async (k) => store.get(k),
+      put: async (k, v) => { store.set(k, v); },
+      delete: async (k) => { store.delete(k); },
+      list: async () => new Map(store),
+    },
+  };
+}
+
+// A fake DurableObjectNamespace delegating to the real Dedup class.
+// Claims serialize through a promise queue, like a real DO input gate.
+function makeFakeDedup(DedupClass) {
+  const ctx = makeFakeCtx();
+  const instance = new DedupClass(ctx);
+  let queue = Promise.resolve();
+  return {
+    _ctx: ctx,
+    get(_id) {
+      return {
+        fetch: (req) => {
+          const p = queue.then(() => instance.fetch(req));
+          queue = p.catch(() => {});
+          return p;
+        },
+      };
+    },
+    idFromName: (name) => name,
+  };
+}
+
+function makeFailingDedup() {
+  return {
+    get(_id) {
+      return { fetch: async () => { throw new Error("dedup down"); } };
+    },
+    idFromName: (name) => name,
+  };
+}
+
+function envWithDedup(dedup) {
+  return {
+    TELEGRAM_TOKEN: "test-token",
+    TELEGRAM_WEBHOOK_SECRET: "secret",
+    OWNER_CHAT_ID: "111",
+    GITHUB_TOKEN: "gh-test",
+    DEDUP: dedup,
+  };
+}
 
 function updateRequest(text, updateId = 1) {
   const update = {
@@ -47,12 +104,35 @@ function updateRequest(text, updateId = 1) {
   });
 }
 
+function callbackRequest(callbackId, data, updateId = 5) {
+  const update = {
+    update_id: updateId,
+    callback_query: {
+      id: callbackId,
+      data,
+      message: { message_id: 7, chat: { id: 111, type: "private" } },
+    },
+  };
+  return new Request("https://worker.example/", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "secret" },
+    body: JSON.stringify(update),
+  });
+}
+
+const json = (obj) => new Response(JSON.stringify(obj), { headers: { "content-type": "application/json" } });
+
 test("no bare fetch() call remains outside the timeout helper", () => {
   const src = readFileSync(WORKER_SRC, "utf-8");
   for (const line of src.split("\n")) {
     if (!line.includes("fetch(")) continue;
+    if (line.trim().startsWith("//")) continue;
     if (line.includes("fetchWithTimeout")) continue;
     if (line.includes("async fetch(request, env)")) continue;
+    // The Dedup class's own fetch handler (not a call).
+    if (line.includes("async fetch(request)")) continue;
+    // The DO stub call is not a network fetch; it has its own 5s race.
+    if (line.includes("stub.fetch(")) continue;
     // The helper itself is the one place a bare fetch is allowed.
     if (line.trim().startsWith("return fetch(url,")) continue;
     assert.fail(`bare fetch() without timeout: ${line.trim()}`);
@@ -61,7 +141,7 @@ test("no bare fetch() call remains outside the timeout helper", () => {
 });
 
 test("hanging market feeds abort after the market budget (gold fallback)", async () => {
-  const worker = await loadWorker();
+  const { default: worker, Dedup } = await loadWorkerModule();
   const sent = [];
   const hang = (signal) =>
     new Promise((_resolve, reject) => {
@@ -79,7 +159,7 @@ test("hanging market feeds abort after the market budget (gold fallback)", async
     return hang(options && options.signal);
   };
   const started = Date.now();
-  const res = await worker.fetch(updateRequest("/price XAUUSD"), ENV);
+  const res = await worker.fetch(updateRequest("/price XAUUSD"), envWithDedup(makeFakeDedup(Dedup)));
   const elapsed = Date.now() - started;
   assert.equal(res.status, 200);
   // Both feeds hung: the worker must have aborted them (~10s) and
@@ -90,7 +170,7 @@ test("hanging market feeds abort after the market budget (gold fallback)", async
 });
 
 test("fast feeds still answer with the live price", async () => {
-  const worker = await loadWorker();
+  const { default: worker, Dedup } = await loadWorkerModule();
   const sent = [];
   globalThis.fetch = async (url, options) => {
     const u = String(url);
@@ -111,9 +191,177 @@ test("fast feeds still answer with the live price", async () => {
     }
     throw new Error(`unexpected fetch: ${u}`);
   };
-  const res = await worker.fetch(updateRequest("/price XAUUSD"), ENV);
+  const res = await worker.fetch(updateRequest("/price XAUUSD"), envWithDedup(makeFakeDedup(Dedup)));
   assert.equal(res.status, 200);
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /3620\.50/);
   assert.match(sent[0].text, /3658\.00/);
+});
+
+test("same update twice: processed once, second is a duplicate", async () => {
+  const { default: worker, Dedup } = await loadWorkerModule();
+  const sent = [];
+  globalThis.fetch = async (url, options) => {
+    const u = String(url);
+    if (u.includes("api.telegram.org")) {
+      sent.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    if (u.includes("api.gold-api.com")) {
+      return { ok: true, json: async () => ({ price: 3620.5 }) };
+    }
+    if (u.includes("query1.finance.yahoo.com")) {
+      return {
+        ok: true,
+        json: async () => ({
+          chart: { result: [{ meta: { regularMarketPrice: 3658.0, chartPreviousClose: 3640.0 } }] },
+        }),
+      };
+    }
+    throw new Error(`unexpected fetch: ${u}`);
+  };
+  const env = envWithDedup(makeFakeDedup(Dedup));
+  const first = await worker.fetch(updateRequest("/price XAUUSD", 11), env);
+  const second = await worker.fetch(updateRequest("/price XAUUSD", 11), env);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(sent.length, 1, "the duplicate must not send again");
+});
+
+test("two simultaneous identical updates: exactly one is processed", async () => {
+  const { default: worker, Dedup } = await loadWorkerModule();
+  const sent = [];
+  globalThis.fetch = async (url, options) => {
+    const u = String(url);
+    if (u.includes("api.telegram.org")) {
+      sent.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    if (u.includes("api.gold-api.com")) {
+      return { ok: true, json: async () => ({ price: 3620.5 }) };
+    }
+    if (u.includes("query1.finance.yahoo.com")) {
+      return {
+        ok: true,
+        json: async () => ({
+          chart: { result: [{ meta: { regularMarketPrice: 3658.0, chartPreviousClose: 3640.0 } }] },
+        }),
+      };
+    }
+    throw new Error(`unexpected fetch: ${u}`);
+  };
+  const env = envWithDedup(makeFakeDedup(Dedup));
+  const [a, b] = await Promise.all([
+    worker.fetch(updateRequest("/price XAUUSD", 12), env),
+    worker.fetch(updateRequest("/price XAUUSD", 12), env),
+  ]);
+  assert.equal(a.status, 200);
+  assert.equal(b.status, 200);
+  assert.equal(sent.length, 1, "only one of the two simultaneous updates may send");
+});
+
+test("dedup storage down: fail closed, nothing processed", async () => {
+  const { default: worker } = await loadWorkerModule();
+  let sends = 0;
+  globalThis.fetch = async () => {
+    sends += 1;
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const res = await worker.fetch(updateRequest("/price XAUUSD", 13), envWithDedup(makeFailingDedup()));
+  assert.equal(res.status, 500);
+  assert.equal(sends, 0, "no Telegram send and no dispatch when dedup is down");
+});
+
+test("same button tap twice: one dispatch only", async () => {
+  const { default: worker, Dedup } = await loadWorkerModule();
+  const edits = [];
+  let dispatches = 0;
+  globalThis.fetch = async (url, options) => {
+    const u = String(url);
+    if (u.includes("api.telegram.org/bot") && u.includes("answerCallbackQuery")) {
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    if (u.includes("api.telegram.org/bot") && u.includes("editMessageText")) {
+      edits.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    if (u.includes("api.gold-api.com")) {
+      return { ok: true, json: async () => ({ price: 3620.5 }) };
+    }
+    if (u.includes("query1.finance.yahoo.com")) {
+      return {
+        ok: true,
+        json: async () => ({
+          chart: { result: [{ meta: { regularMarketPrice: 3658.0, chartPreviousClose: 3640.0 } }] },
+        }),
+      };
+    }
+    if (u.includes("api.github.com")) {
+      dispatches += 1;
+      return { ok: true, status: 202, json: async () => ({}) };
+    }
+    throw new Error(`unexpected fetch: ${u}`);
+  };
+  const env = envWithDedup(makeFakeDedup(Dedup));
+  const first = await worker.fetch(callbackRequest("cb-1", "price:XAUUSD"), env);
+  const second = await worker.fetch(callbackRequest("cb-1", "price:XAUUSD"), env);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(edits.length, 1, "the duplicate tap must not edit/send again");
+  assert.equal(dispatches, 0, "a fast-path price tap dispatches nothing");
+});
+
+test("dispatch failure releases the claim, so a retry runs it", async () => {
+  const { default: worker, Dedup } = await loadWorkerModule();
+  const sent = [];
+  let dispatches = 0;
+  globalThis.fetch = async (url, options) => {
+    const u = String(url);
+    if (u.includes("api.telegram.org")) {
+      sent.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    if (u.includes("api.github.com")) {
+      dispatches += 1;
+      // First dispatch fails (GitHub down), second succeeds.
+      if (dispatches === 1) {
+        return { ok: false, status: 500, json: async () => ({ message: "boom" }), text: async () => "boom" };
+      }
+      return { ok: true, status: 202, json: async () => ({}), text: async () => "" };
+    }
+    throw new Error(`unexpected fetch: ${u}`);
+  };
+  const env = envWithDedup(makeFakeDedup(Dedup));
+  const first = await worker.fetch(updateRequest("/signal XAUUSD", 14), env);
+  assert.equal(first.status, 502, "first dispatch fails");
+  const second = await worker.fetch(updateRequest("/signal XAUUSD", 14), env);
+  assert.equal(second.status, 200, "the retry runs after the release");
+  assert.equal(dispatches, 2);
+  assert.match(sent[0].text, /চালু করা/);
+  assert.match(sent[1].text, /তৈরি হচ্ছে/);
+});
+
+test("a key older than 24h is fresh again", async () => {
+  const { Dedup } = await loadWorkerModule();
+  const dedup = makeFakeDedup(Dedup);
+  const stub = dedup.get("x");
+  const old = Date.now() - 25 * 60 * 60 * 1000;
+  dedup._ctx._store.set("update:21", old);
+  const res = await stub.fetch(new Request("https://dedup/claim", { method: "POST", body: "update:21" }));
+  const data = await res.json();
+  assert.equal(data.fresh, true, "an expired entry must not block the update");
+  const again = await stub.fetch(new Request("https://dedup/claim", { method: "POST", body: "update:21" }));
+  assert.equal((await again.json()).fresh, false, "the re-claimed key blocks a duplicate");
+});
+
+test("Dedup class: claim, duplicate, release, re-claim", async () => {
+  const { Dedup } = await loadWorkerModule();
+  const dedup = makeFakeDedup(Dedup);
+  const stub = dedup.get("x");
+  const claim = async (key) => (await (await stub.fetch(new Request("https://dedup/claim", { method: "POST", body: key }))).json()).fresh;
+  const release = async (key) => stub.fetch(new Request("https://dedup/release", { method: "POST", body: key }));
+  assert.equal(await claim("update:31"), true);
+  assert.equal(await claim("update:31"), false);
+  await release("update:31");
+  assert.equal(await claim("update:31"), true);
 });
