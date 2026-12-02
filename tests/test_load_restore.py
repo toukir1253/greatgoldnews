@@ -34,6 +34,16 @@ import pytest
 import state_io
 
 
+@pytest.fixture(autouse=True)
+def _no_real_telegram(monkeypatch):
+    """Never send real Telegram alerts from these tests (item 4 hooks
+    into load_state, and several tests here trigger recovery)."""
+    import bot
+    monkeypatch.setattr(bot, "send", lambda *a, **k: None)
+    bot._restore_alerts_sent.clear()
+    bot.RESTORE_ALERT_RECORDS.clear()
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
