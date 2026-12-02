@@ -72,11 +72,23 @@ def _base_raw():
 def _run_one(monkeypatch, tmp_path, price, sent):
     """One scheduled run: fresh load from disk, check alerts, save.
 
-    Returns the freshly loaded state after the run.
+    Returns the freshly loaded state after the run. The journaled send
+    path is stubbed at _send_to_chats level with the journal in tmp
+    (item 2), so the real dedup logic is exercised, not bypassed.
     """
+    import sent_journal
     monkeypatch.setattr(bot, "STATE", tmp_path / "state.json")
     monkeypatch.setattr(bot, "spot_quote", lambda *a, **k: (price, None, 0))
-    monkeypatch.setattr(bot, "send", lambda *a, **k: sent.append(a[0]))
+    monkeypatch.setattr(bot, "TOKEN", "test-token")
+    monkeypatch.setattr(bot, "CHATS", ["111"])
+    monkeypatch.setattr(sent_journal, "JOURNAL_FILE",
+                        tmp_path / "sent_journal.jsonl")
+    sent_journal.reload_index()
+
+    def _fake_send(message, chat_ids, parse_mode=None):
+        sent.append(message)
+        return {c: "sent" for c in chat_ids}, {}
+    monkeypatch.setattr(bot, "_send_to_chats", _fake_send)
     state = bot.load_state()
     bot.check_price_alerts(state)
     bot.save_state(state)
