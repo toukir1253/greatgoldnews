@@ -18,6 +18,7 @@ import pandas as pd
 import requests
 import yfinance as yf
 
+import state_io  # V2.18 Phase 4 item 1: shared atomic writes
 from bot import SYMBOL, send
 from reports import calendar_report, chart_report, weekly_report
 
@@ -219,9 +220,11 @@ def get_calendar_alerts(state, now):
             events = response.json()
             if not isinstance(events, list):
                 raise ValueError("Calendar response is not a list")
-            CALENDAR_CACHE.write_text(
-                json.dumps({"fetched_at": now.isoformat(), "events": events}, ensure_ascii=False),
-                encoding="utf-8",
+            # V2.18 Phase 4 item 1: atomic write (was direct write_text).
+            state_io.atomic_write_json(
+                CALENDAR_CACHE,
+                {"fetched_at": now.isoformat(), "events": events},
+                indent=None,
             )
             break
         except Exception as exc:
@@ -608,7 +611,9 @@ def main():
         except Exception as exc:
             print("Market status unavailable:", exc)
 
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    # V2.18 Phase 4 item 1: atomic write (was direct write_text).
+    # Order unchanged (save-then-send is item 5, out of scope here).
+    state_io.atomic_write_json(STATE_FILE, state)
     if messages:
         send("\n\n".join(messages))
     if headline_alerts:
