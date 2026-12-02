@@ -48,6 +48,14 @@ SCAN_BARS = 96              # last 24h of 15m bars scanned for setups
 FRESH_BARS = 8              # entry within last 2h counts as a live signal
 RISK_USD = 10.0             # demo balance $1000, risk 1% = $10/trade
 
+# V2.18 Phase 2: live-entry validation (Final Scope) — mirrors gold's
+# validate_live_entry (bot.py): a DAT signal is only sent after a fresh
+# live quote confirms the entry has not drifted too far. Same limits as
+# gold (bot.py LIVE_QUOTE_MAX_AGE_SECONDS / LIVE_MAX_DRIFT_ATR).
+DAT_LIVE_VALIDATION = True  # feature flag — False restores pre-validation behaviour
+DAT_LIVE_QUOTE_MAX_AGE_SECONDS = 900
+DAT_LIVE_MAX_DRIFT_ATR = 0.50
+
 # pair -> ticker, spread (price units), units per 1 lot, quote ccy,
 # currencies whose high-impact news blocks the pair.
 PAIRS = {
@@ -512,6 +520,21 @@ def format_dat_signal(rec, pair):
     trend_txt = {1: "H4 ট্রেন্ড: আপ (HH+HL)", -1: "H4 ট্রেন্ড: ডাউন (LH+LL)",
                  0: "H4 ট্রেন্ড: সাইডওয়েজ"}.get(trend, "")
     side_bn = "বাই (BUY)" if sig["side"] == "BUY" else "সেল (SELL)"
+    # V2.18 Phase 2: after live validation, show the re-anchored levels
+    # and how far the entry drifted from the original signal (transparency).
+    drift_txt = ""
+    if sig.get("drift_atr") is not None:
+        drift_txt = (
+            f"Live যাচাই: মূল entry {_fmt(pair, sig.get('orig_entry', sig['entry']))} "
+            f"থেকে drift {sig['drift_atr']:.2f} ATR — entry পুনর্নির্ধারণ করা হয়েছে।\n"
+        )
+    spot_txt = ""
+    if sig.get("price_source") == "স্পট":
+        spot_txt = (
+            f"স্পট দাম (MT5): Entry {_fmt(pair, sig['entry_spot'])} | "
+            f"SL {_fmt(pair, sig['sl_spot'])} | TP1 {_fmt(pair, sig['tp1_spot'])} | "
+            f"TP2 {_fmt(pair, sig['tp2_spot'])}\n"
+        )
     return (
         f"📈 নাফি সিগন্যাল — {pair} {side_bn}\n"
         f"প্যাটার্ন: {sig['pattern']}\n"
@@ -521,7 +544,10 @@ def format_dat_signal(rec, pair):
         f"Take Profit 2: {_fmt(pair, sig['tp2'])}\n"
         f"Lot size (ডেমো $1000, রিস্ক ১% = $10): {sig['lot']:.2f} লট\n"
         f"টাইমফ্রেম: M15 এন্ট্রি + H4 ট্রেন্ড | {trend_txt}\n"
-        f"সেটআপের সময়: {sig.get('entry_bar', '')} (বাংলাদেশ)\n\n"
+        f"সেটআপের সময়: {sig.get('entry_bar', '')} (বাংলাদেশ)\n"
+        f"{drift_txt}"
+        f"{spot_txt}"
+        "\n"
         "⚠️ লাভের গ্যারান্টি নেই — এই স্ট্র্যাটেজি ব্যাকটেস্টে লোকসানে "
         "(২৩৮ ট্রেডে −১৬.৪১R, উইন রেট ৪০.৩%)। "
         "আগে ডেমোতে যাচাই করো, রিয়েল টাকায় নয়।"
@@ -590,6 +616,182 @@ def _stats_for(dat, pair):
         pair, {"wins": 0, "losses": 0, "timeouts": 0, "net_R": 0.0})
 
 
+# ---------------------------------------------------------------------------
+# Live-entry validation (V2.18 Phase 2) — gold validate_live_entry pattern,
+# DAT version. Validation lives ONLY here and at the two call sites
+# (run_dat_check, bot.py dat_signal_for_pair); check_pair() is untouched.
+# ---------------------------------------------------------------------------
+
+def _dat_live_quote(pair, quote_fn=None):
+    """Fresh 1-minute quote for a DAT pair, same Yahoo ticker/basis as the
+    15m candles so the drift check is like-for-like. Returns
+    (price, stamp_utc, age_seconds) or None when unavailable.
+    quote_fn(pair, ticker) injects a stub for tests."""
+    ticker = PAIRS[pair]["ticker"]
+    if quote_fn is not None:
+        try:
+            return quote_fn(pair, ticker)
+        except Exception as exc:
+            print(f"DAT live quote stub failed for {pair}: {exc}")
+            return None
+    try:
+        q = yf.download(ticker, period="1d", interval="1m", progress=False,
+                        auto_adjust=False, threads=False)
+        if q is None or q.empty:
+            return None
+        if isinstance(q.columns, pd.MultiIndex):
+            q.columns = q.columns.get_level_values(0)
+        q = q.dropna(subset=["Close"])
+        if q.empty:
+            return None
+        stamp = pd.Timestamp(q.index[-1])
+        stamp = stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+        age = (pd.Timestamp.now(tz="UTC") - stamp).total_seconds()
+        return float(q["Close"].iloc[-1]), stamp, age
+    except Exception as exc:
+        print(f"DAT live quote unavailable for {pair}: {exc}")
+        return None
+
+
+def _dat_spot_price(pair, spot_fn=None):
+    """gold-api spot price for XAU/XAG — display anchor only (gold's
+    entry_spot pattern). Returns None for other pairs or on failure;
+    a missing spot never blocks the signal."""
+    if pair not in ("XAUUSD", "XAGUSD"):
+        return None
+    if spot_fn is not None:
+        try:
+            return spot_fn(pair)
+        except Exception as exc:
+            print(f"DAT spot stub failed for {pair}: {exc}")
+            return None
+    symbol = "XAU" if pair == "XAUUSD" else "XAG"
+    try:
+        resp = requests.get(f"https://api.gold-api.com/price/{symbol}", timeout=10)
+        resp.raise_for_status()
+        price = float(resp.json()["price"])
+        return price if price > 0 else None
+    except Exception as exc:
+        print(f"DAT spot unavailable for {pair}: {exc}")
+        return None
+
+
+def _atr_at_entry(pair, sig, atr_fn=None):
+    """ATR(20) on 15m at the signal's entry bar — the same ATR the signal
+    was built with. Returns None if unavailable. check_pair() is NOT
+    changed (Phase 2 rule), so the ATR is fetched here instead of being
+    carried in the signal dict."""
+    if atr_fn is not None:
+        try:
+            return atr_fn(pair, sig)
+        except Exception as exc:
+            print(f"DAT ATR stub failed for {pair}: {exc}")
+            return None
+    try:
+        df = add_atr(fetch(PAIRS[pair]["ticker"], period="5d", interval="15m"))
+        entry_bar = pd.Timestamp(sig["entry_bar"])
+        if entry_bar.tzinfo is None:
+            entry_bar = entry_bar.tz_localize(BD)
+        if entry_bar in df.index:
+            return float(df["atr"].loc[entry_bar])
+        past = df.index[df.index <= entry_bar]
+        if len(past):
+            return float(df["atr"].loc[past[-1]])
+        return float(df["atr"].iloc[-1])
+    except Exception as exc:
+        print(f"DAT ATR fetch failed for {pair}: {exc}")
+        return None
+
+
+def validate_dat_live_entry(pair, sig, quote_fn=None, spot_fn=None, atr_fn=None):
+    """V2.18 Phase 2: validate a DAT signal against a fresh live quote
+    (gold validate_live_entry pattern, DAT version).
+
+    Flow (remediation plan, workstream 2):
+    1. Fresh quote — none, or age > 900s, blocks the signal.
+    2. drift = |live - entry| / ATR(at entry bar); > 0.50 ATR blocks.
+       The caller does NOT mark a blocked signal seen, so the next run
+       can reconsider it once the price settles.
+    3. Acceptable quote re-anchors the entry: entry = live; SL, TP1,
+       TP2 shift by the same distance, so risk and RR 3.0 (TP1 1.5R,
+       TP2 3R) are unchanged.
+    4. Re-verify: live price must not be at/beyond SL; lot is
+       recomputed ($10 risk); lot < 0.01 blocks.
+    5. XAU/XAG get a spot anchor for display (gold's entry_spot
+       pattern); the futures levels stay in the signal for outcome
+       tracking. The drift check always uses the Yahoo futures quote —
+       a spot-vs-futures basis would otherwise block every XAU/XAG
+       signal.
+
+    Returns the re-anchored signal dict (a copy; the input is untouched).
+    Raises RuntimeError to BLOCK the signal.
+    """
+    quote = _dat_live_quote(pair, quote_fn)
+    if quote is None:
+        raise RuntimeError("DAT live quote unavailable; signal blocked")
+    live, stamp, age = quote
+    if age < -60 or age > DAT_LIVE_QUOTE_MAX_AGE_SECONDS:
+        raise RuntimeError(f"DAT quote stale: {age:.0f}s")
+    atr = _atr_at_entry(pair, sig, atr_fn)
+    if atr is None or atr <= 0:
+        raise RuntimeError("DAT ATR unavailable; signal blocked")
+    entry = float(sig["entry"])
+    direction = 1 if sig["side"] == "BUY" else -1
+    drift = abs(live - entry)
+    drift_atr = drift / atr
+    if drift_atr > DAT_LIVE_MAX_DRIFT_ATR:
+        raise RuntimeError(
+            f"DAT entry drift {drift_atr:.2f} ATR exceeds "
+            f"{DAT_LIVE_MAX_DRIFT_ATR:.2f} ATR limit")
+    delta = live - entry
+    # Re-verify against the ORIGINAL SL (the pattern-based level): if the
+    # live price is already at/beyond it, the setup is dead — the shifted
+    # SL below can never catch this (live - shifted SL == entry - SL).
+    if ((direction > 0 and live <= float(sig["sl"]))
+            or (direction < 0 and live >= float(sig["sl"]))):
+        raise RuntimeError("DAT live price at/beyond SL; signal blocked")
+    new_sl = float(sig["sl"]) + delta
+    risk = abs(live - new_sl)
+    if risk <= 0:
+        raise RuntimeError("DAT invalid risk after re-anchor; signal blocked")
+    new_tp1 = live + direction * TP1_R * risk
+    new_tp2 = live + direction * TP2_R * risk
+    lot, risk_001 = _lot_size(pair, risk, live)
+    if lot < 0.01:
+        raise RuntimeError(
+            f"DAT lot too small; 0.01 lot risks ${risk_001:.2f} (> $10)")
+    out = dict(sig)
+    out["orig_entry"] = entry
+    out["drift"] = round(drift, 6)
+    out["drift_atr"] = round(drift_atr, 3)
+    out["quote_time"] = stamp.isoformat()
+    out["entry"] = round(live, 5)
+    out["sl"] = round(new_sl, 5)
+    out["tp1"] = round(new_tp1, 5)
+    out["tp2"] = round(new_tp2, 5)
+    out["risk"] = round(float(risk), 6)
+    out["lot"] = lot
+    out["risk_0.01lot_usd"] = risk_001
+    if pair in ("XAUUSD", "XAGUSD"):
+        spot = _dat_spot_price(pair, spot_fn)
+        if spot is not None:
+            shift = spot - live
+            out["entry_spot"] = round(spot, 5)
+            out["sl_spot"] = round(new_sl + shift, 5)
+            out["tp1_spot"] = round(new_tp1 + shift, 5)
+            out["tp2_spot"] = round(new_tp2 + shift, 5)
+            out["spot_shift"] = round(shift, 5)
+            out["price_source"] = "স্পট"
+        else:
+            out["entry_spot"] = round(live, 5)
+            out["sl_spot"] = round(new_sl, 5)
+            out["tp1_spot"] = round(new_tp1, 5)
+            out["tp2_spot"] = round(new_tp2, 5)
+            out["spot_shift"] = 0.0
+            out["price_source"] = "ফিউচার (স্পট পাওয়া যায়নি)"
+    return out
+
+
 def run_dat_check(state):
     """Check all 7 pairs; apply 2-hour dedup per pair+setup and max 2
     trades/day per pair using state['dat']; record open trades in
@@ -628,6 +830,25 @@ def run_dat_check(state):
         seen_key = f"{pair}|{sig['entry_bar']}|{sig['side']}"
         if seen_key in dat["seen"]:
             continue
+        # V2.18 Phase 2: live-entry validation — AFTER all filters, BEFORE
+        # marking seen/open. A blocked signal is NOT marked seen, so the
+        # setup can be reconsidered on the next run when the price settles.
+        # The block reason is logged and recorded in dat["validation_blocks"]
+        # (capped at 20, inside the existing "dat" dict — no new top-level
+        # state key) so it can be verified later.
+        if DAT_LIVE_VALIDATION:
+            try:
+                sig = validate_dat_live_entry(pair, sig)
+                rec["signal"] = sig
+            except RuntimeError as exc:
+                print(f"DAT {pair}: live validation blocked signal — {exc}")
+                dat.setdefault("validation_blocks", []).append({
+                    "pair": pair, "entry_bar": sig["entry_bar"],
+                    "side": sig["side"], "reason": str(exc),
+                    "at": now.isoformat(),
+                })
+                dat["validation_blocks"] = dat["validation_blocks"][-20:]
+                continue
         dat["seen"].append(seen_key)
         dat["seen"] = dat["seen"][-100:]
         dat["day_counts"][day_key] = dat["day_counts"].get(day_key, 0) + 1
