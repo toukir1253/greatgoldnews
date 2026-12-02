@@ -52,7 +52,7 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Run V2.3 signal engine
+      - name: Run V2.18 signal engine
         id: bot
         run: |
           if [ -n "$MANUAL_COMMAND" ]; then
@@ -77,7 +77,7 @@ jobs:
         if: always() && (steps.bot.outcome == 'success' || steps.bot.outcome == 'failure') && steps.validate.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/save_state.sh "update V2.3 signal state" sent_journal.jsonl state.json calendar_cache.json
+        run: bash scripts/save_state.sh "update V2.18 signal state" sent_journal.jsonl state.json calendar_cache.json
       - name: Telegram failure alert
         if: failure()
         env:
@@ -93,7 +93,7 @@ jobs:
                   f"https://api.telegram.org/bot{token}/sendMessage",
                   text = ("⚠️ Gold Signal Bot state validation failed — কিছুই save হয়নি। GitHub Actions log দেখুন।"
                           if os.getenv("VALIDATION_FAILED") == "true"
-                          else "⚠️ Gold Signal Bot V2.3 failed. GitHub Actions log দেখুন।")
+                          else "⚠️ Gold Signal Bot V2.18 failed. GitHub Actions log দেখুন।")
                   data={"chat_id": chat, "text": text},
                   timeout=20,
               )
