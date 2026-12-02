@@ -19,7 +19,11 @@ from news import (
 )
 
 UTC = timezone.utc
-NOW = datetime(2026, 12, 2, 15, 30, tzinfo=UTC)
+# Anchored to the real clock at import: the fixed 2026-12-02 15:30 value
+# this had made test_main_success_marks_and_saves pass only while the
+# real clock was near it (news.main() uses datetime.now(), so a +10 min
+# event built from a stale NOW falls out of every alert window).
+NOW = datetime.now(UTC).replace(second=0, microsecond=0)
 
 
 def _fresh_state():
