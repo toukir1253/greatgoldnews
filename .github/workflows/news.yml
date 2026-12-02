@@ -33,9 +33,9 @@ jobs:
       - name: Save news state
         if: always() && (steps.news.outcome == 'success' || steps.news.outcome == 'failure') && steps.validate.outcome == 'success'
         env:
-                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-                          run: bash scripts/save_state.sh "update news state" sent_journal.jsonl news_state.json news_calendar_cache.json calendar_cache.json
-                          - name: Telegram failure alert
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: bash scripts/save_state.sh "update news state" sent_journal.jsonl news_state.json news_calendar_cache.json calendar_cache.json
+      - name: Telegram failure alert
         if: failure()
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
