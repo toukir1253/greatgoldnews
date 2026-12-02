@@ -1,18 +1,27 @@
+// Phase 5 item 3: every outbound fetch carries a timeout. A hung upstream
+// (Telegram, Yahoo, gold-api, GitHub) used to hang the worker with no limit;
+// now each call aborts after its budget.
+const FETCH_TIMEOUT_MS = { telegram: 10000, market: 10000, github: 15000 };
+
+async function fetchWithTimeout(url, options, ms) {
+  return fetch(url, { ...options, signal: AbortSignal.timeout(ms) });
+}
+
 async function telegramSend(env, chatId, text) {
-  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
+  const response = await fetchWithTimeout(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true })
-  });
+  }, FETCH_TIMEOUT_MS.telegram);
   if (!response.ok) throw new Error("Telegram sendMessage failed");
 }
 
 async function telegramSendKeyboard(env, chatId, text, replyMarkup) {
-  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
+  const response = await fetchWithTimeout(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true, reply_markup: replyMarkup })
-  });
+  }, FETCH_TIMEOUT_MS.telegram);
   if (!response.ok) throw new Error("Telegram sendMessage failed");
 }
 
@@ -20,22 +29,22 @@ async function telegramSendKeyboard(env, chatId, text, replyMarkup) {
 // never throws, so a failed answer cannot break the rest of the handling.
 async function telegramAnswerCallback(env, callbackQueryId, text) {
   try {
-    await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/answerCallbackQuery`, {
+    await fetchWithTimeout(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/answerCallbackQuery`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ callback_query_id: callbackQueryId, ...(text ? { text } : {}) })
-    });
+    }, FETCH_TIMEOUT_MS.telegram);
   } catch (e) {
     console.log("answerCallbackQuery failed:", e);
   }
 }
 
 async function telegramEdit(env, chatId, messageId, text) {
-  const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/editMessageText`, {
+  const response = await fetchWithTimeout(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/editMessageText`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ chat_id: chatId, message_id: messageId, text, disable_web_page_preview: true })
-  });
+  }, FETCH_TIMEOUT_MS.telegram);
   if (!response.ok) throw new Error("Telegram editMessageText failed");
 }
 
@@ -103,9 +112,9 @@ function dhakaStamp() {
 }
 
 async function yahooMeta(ticker) {
-  const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?range=5d&interval=1d`, {
+  const res = await fetchWithTimeout(`https://query1.finance.yahoo.com/v8/finance/chart/${ticker}?range=5d&interval=1d`, {
     headers: { "user-agent": "Mozilla/5.0" }
-  });
+  }, FETCH_TIMEOUT_MS.market);
   if (!res.ok) return null;
   const data = await res.json().catch(() => null);
   const meta = data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta;
@@ -128,8 +137,8 @@ async function priceCore(pair) {
     const futTicker = isGold ? "GC=F" : "SI=F";
     const info = PAIRS[pair];
     const [spotRes, futRes] = await Promise.all([
-      fetch(`https://api.gold-api.com/price/${sym}`, { headers: { accept: "application/json" } }),
-      fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${futTicker}?range=5d&interval=1d`, { headers: { "user-agent": "Mozilla/5.0" } })
+      fetchWithTimeout(`https://api.gold-api.com/price/${sym}`, { headers: { accept: "application/json" } }, FETCH_TIMEOUT_MS.market),
+      fetchWithTimeout(`https://query1.finance.yahoo.com/v8/finance/chart/${futTicker}?range=5d&interval=1d`, { headers: { "user-agent": "Mozilla/5.0" } }, FETCH_TIMEOUT_MS.market)
     ]);
     let spot = null;
     if (spotRes.ok) {
@@ -222,7 +231,7 @@ async function buildAllPricesText() {
 // message instead); the typed-command path keeps the messages.
 async function dispatchToGitHub(env, chatId, command, pair, opts = {}) {
   const apiUrl = "https://api.github.com/repos/toukir1253/greatgoldnews/actions/workflows/signal.yml/dispatches";
-  const gh = await fetch(apiUrl, {
+  const gh = await fetchWithTimeout(apiUrl, {
     method: "POST",
     headers: {
       "accept": "application/vnd.github+json",
@@ -232,7 +241,7 @@ async function dispatchToGitHub(env, chatId, command, pair, opts = {}) {
       "user-agent": "greatnews-signal-worker"
     },
     body: JSON.stringify({ ref: "main", inputs: { manual_command: command, manual_signal: command === "signal" ? "true" : "false", manual_chat_id: chatId, manual_pair: pair || "" } })
-  });
+  }, FETCH_TIMEOUT_MS.github);
 
   if (!gh.ok) {
     const detail = await gh.text().catch(() => "");
