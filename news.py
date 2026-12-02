@@ -174,21 +174,48 @@ def get_pair_headlines(pair=None, limit=5):
 
 
 def load_state():
+    """Tolerant loader (V2.18 Phase 4 item 3) — same recovery as bot.py:
+    file -> .bak -> git HEAD -> raise (never an empty state that a
+    later save could persist). Unknown keys preserved verbatim."""
     try:
-        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-    except (OSError, ValueError, TypeError):
-        state = {}
-    return {
-        "pre": state.get("pre", []),
-        "now": state.get("now", []),
-        "seen": state.get("seen", []),
-        "seen_titles": state.get("seen_titles", []),
-        "last_status": state.get("last_status", ""),
-        "last_calendar_date": state.get("last_calendar_date", ""),
-        "last_forecast_date": state.get("last_forecast_date", ""),
-        "last_analysis_date": state.get("last_analysis_date", ""),
-        "last_weekly_forecast": state.get("last_weekly_forecast", ""),
+        raw, source = state_io.load_json_recovered(STATE_FILE)
+    except RuntimeError as exc:
+        print(f"WARNING: news load_state failed, refusing empty state: {exc}")
+        raise
+    if source == "bak":
+        print("WARNING: news_state.json was unreadable; recovered from news_state.json.bak.")
+    elif source == "git":
+        print("WARNING: news_state.json and .bak were unreadable; recovered from git HEAD.")
+    elif source == "missing":
+        print("NOTE: news_state.json not found; starting with an empty state.")
+    bad = []
+    for key in ("pre", "now", "seen", "seen_titles"):
+        if key in raw and not isinstance(raw[key], list):
+            bad.append(key)
+    for key in ("last_status", "last_calendar_date", "last_forecast_date",
+                "last_analysis_date", "last_weekly_forecast"):
+        if key in raw and not isinstance(raw[key], str):
+            bad.append(key)
+    state = {
+        "pre": [s for s in state_io.pick_list(raw, "pre") if isinstance(s, str)],
+        "now": [s for s in state_io.pick_list(raw, "now") if isinstance(s, str)],
+        "seen": [s for s in state_io.pick_list(raw, "seen") if isinstance(s, str)],
+        "seen_titles": [s for s in state_io.pick_list(raw, "seen_titles") if isinstance(s, str)],
+        "last_status": state_io.pick_str(raw, "last_status"),
+        "last_calendar_date": state_io.pick_str(raw, "last_calendar_date"),
+        "last_forecast_date": state_io.pick_str(raw, "last_forecast_date"),
+        "last_analysis_date": state_io.pick_str(raw, "last_analysis_date"),
+        "last_weekly_forecast": state_io.pick_str(raw, "last_weekly_forecast"),
     }
+    for key in ("pre", "now", "seen", "seen_titles"):
+        if len(state[key]) != len(state_io.pick_list(raw, key)):
+            bad.append(f"{key}[]")
+    for key, value in raw.items():
+        if key not in state:
+            state[key] = value
+    if bad:
+        print(f"WARNING: news load_state reset invalid keys to defaults: {', '.join(sorted(set(bad)))}")
+    return state
 
 
 def bd_time(value):
