@@ -71,7 +71,7 @@ LIVE_MAX_DRIFT_ATR = 0.50  # V2.4 loosened from 0.25: live price may drift up to
 LIVE_QUOTE_MAX_AGE_SECONDS = 900  # V2.7: was 180 — Yahoo GC=F 1m feed lags ~10 min (quote stale 659s blocked signals), so allow up to 15 min; drift check (0.50 ATR) still protects entry
 SPOT_API_URL = "https://api.gold-api.com/price/XAU"  # V2.13: free spot XAU/USD, no key
 TRADE_EXPIRY_BARS = 96
-LOOKBACK_CANDLES = 4  # V2.3: also check the last 4 closed M15 candles (~60 min)
+LOOKBACK_CANDLES = 4  # V2.18: also check the last 4 closed M15 candles (~60 min)
 
 # V2.7 multi-strategy categories (backtest 2026-09-16..2026-11-24, 69 days, gold -18.6%).
 CATEGORY_LABEL = {"strong": "🟢 শক্তিশালী", "medium": "🟡 মাঝারি", "weak": "🔴 দুর্বল"}
@@ -590,7 +590,7 @@ def high_impact_news_blackout(now):
 
 def build_signal(m15, h1, offset=0):
     """Check one COMPLETED M15 candle. offset=0 is the newest closed candle,
-    offset=1 the one before it, and so on (V2.3 lookback).
+    offset=1 the one before it, and so on (V2.18 lookback).
     Returns (candidate_or_None, reason_text)."""
     if len(m15) < 60 + offset or len(h1) < 60:
         return None, "not enough data"
