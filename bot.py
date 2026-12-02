@@ -1117,10 +1117,26 @@ def dat_performance_command(pair):
         f"Timeout {stats.get('timeouts', 0)} | নেট {stats.get('net_R', 0.0):+.2f}R | "
         f"Win rate {win_rate:.0f}%"
     )
-    lines.append(
-        "\n⚠️ DAT স্ট্র্যাটেজি ব্যাকটেস্টে ব্রেক-ইভেন (+0.06R, 240 ট্রেড, 42.1%) — "
-        "লাভের গ্যারান্টি নেই, আগে demo-তে যাচাই করো।"
-    )
+    # V2.18 Phase 1 close-out: disclaimer uses the CURRENT causal
+    # backtest numbers from dat_backtest.json (overall), never a
+    # hardcoded figure.
+    overall = bt.get("overall", {}) if isinstance(bt, dict) else {}
+    net_r = overall.get("total_net_R")
+    n_trades = overall.get("total_trades")
+    if isinstance(net_r, (int, float)) and isinstance(n_trades, (int, float)):
+        verdict = "নেগেটিভ" if net_r < 0 else ("পজিটিভ" if net_r > 0 else "ব্রেক-ইভেন")
+        wr = overall.get("win_rate_pct")
+        wr_txt = f"{wr:.1f}%" if isinstance(wr, (int, float)) else "?"
+        lines.append(
+            f"\n⚠️ DAT স্ট্র্যাটেজি ব্যাকটেস্টে {verdict} "
+            f"({net_r:+.2f}R, {int(n_trades)} ট্রেড, {wr_txt}) — "
+            "লাভের গ্যারান্টি নেই, আগে demo-তে যাচাই করো।"
+        )
+    else:
+        lines.append(
+            "\n⚠️ DAT স্ট্র্যাটেজির ব্যাকটেস্টের তথ্য পাওয়া যায়নি — "
+            "লাভের গ্যারান্টি নেই, আগে demo-তে যাচাই করো।"
+        )
     send("\n".join(lines))
 
 
