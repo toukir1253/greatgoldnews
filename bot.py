@@ -83,7 +83,7 @@ STRATEGY_BACKTEST_R = {
 }
 CAL_URLS = ["https://nfs.faireconomy.media/ff_calendar_thisweek.json", "https://cdn-nfs.faireconomy.media/ff_calendar_thisweek.json"]
 CALENDAR_CACHE = Path("calendar_cache.json")
-CALENDAR_MAX_AGE_HOURS = 36
+CALENDAR_MAX_AGE_HOURS = 168  # 7 days (V2.18 Phase 3) — same value in dat_signals.py; keep both in sync
 STATE = Path("state.json")
 TOKEN = os.getenv("TELEGRAM_TOKEN", "")
 CHATS = [c.strip() for c in os.getenv("TELEGRAM_CHAT_ID", "").split(",") if c.strip()]
@@ -234,7 +234,7 @@ def high_impact_news_blackout(now):
             events = response.json()
             if not isinstance(events, list):
                 raise ValueError("Calendar response is not a list")
-            CALENDAR_CACHE.write_text(json.dumps({"fetched_at": now.isoformat(), "events": events}, ensure_ascii=False), encoding="utf-8")
+            CALENDAR_CACHE.write_text(json.dumps({"fetched_at": now.isoformat(), "fetched_week": dat_signals._iso_week(now), "events": events}, ensure_ascii=False), encoding="utf-8")
             break
         except Exception as exc:
             errors.append(f"{url}: {exc}")
@@ -242,11 +242,14 @@ def high_impact_news_blackout(now):
         source = "cache"
         try:
             cached = json.loads(CALENDAR_CACHE.read_text(encoding="utf-8"))
-            fetched = datetime.fromisoformat(cached["fetched_at"])
-            if fetched.tzinfo is None:
-                fetched = fetched.replace(tzinfo=UTC)
-            age = (now - fetched.astimezone(UTC)).total_seconds()
-            if 0 <= age <= CALENDAR_MAX_AGE_HOURS * 3600 and isinstance(cached.get("events"), list):
+            # V2.18 Phase 3: same cache-validity rule as DAT (shared
+            # helper) — right ISO week AND at most 7 days old. Gold's
+            # window (-15/+30 min) and fail-closed behaviour are unchanged.
+            if dat_signals._cache_is_valid(cached, now):
+                fetched = datetime.fromisoformat(cached["fetched_at"])
+                if fetched.tzinfo is None:
+                    fetched = fetched.replace(tzinfo=UTC)
+                age = (now - fetched.astimezone(UTC)).total_seconds()
                 events = cached["events"]
                 print(f"Using cached calendar ({age / 3600:.1f}h old)")
         except Exception as exc:
