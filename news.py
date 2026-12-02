@@ -648,8 +648,7 @@ def mark_headlines_seen(state, items):
 def market_status():
     frame = yf.download(
         SYMBOL, period="5d", interval="15m", progress=False,
-        auto_adjust=False, threads=False
-    )
+        auto_adjust=False, threads=False, timeout=30)
     if frame is None or frame.empty:
         raise RuntimeError("No gold price data available")
     if isinstance(frame.columns, pd.MultiIndex):
@@ -668,8 +667,7 @@ def market_status():
 
     daily = yf.download(
         SYMBOL, period="10d", interval="1d", progress=False,
-        auto_adjust=False, threads=False
-    )
+        auto_adjust=False, threads=False, timeout=30)
     if daily is None or daily.empty:
         raise RuntimeError("No daily gold data available")
     if isinstance(daily.columns, pd.MultiIndex):
