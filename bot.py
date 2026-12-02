@@ -1,4 +1,11 @@
-"""Gold signal bot V2.8 — /price /news /performance, DXY filter, S/R + lot size, Ichimoku + VWAP.
+"""Gold signal bot V2.12 — /price /news /performance, DXY filter, S/R + lot size, VWAP.
+
+V2.12: Weak strategies disabled — MACD, Bollinger, Breakout, Engulfing,
+  RSI Divergence and Ichimoku no longer send signals (they lost -8 to -22R
+  in the 69-day backtest and kept losing live). Only VWAP stays from Weak
+  (backtest +14.0R). Active now: Strong EMA Pullback, Medium Stochastic +
+  Fibonacci, Weak VWAP only. Disabled functions stay in the file so they
+  can be re-enabled later.
 
 V2.10: multi-user support — TELEGRAM_CHAT_ID is a comma-separated list of
   allowed chat IDs (owner + friends); send() delivers to every chat.
@@ -26,6 +33,7 @@ V2.8 changes (on top of V2.7: 24-hour operation, no daily signal limit):
   MEDIUM: Stochastic +1.0R (62), Fibonacci+trend +1.0R (68) — breakeven before spread.
   WEAK (lost money in backtest — trade only as information, with care):
     MACD -8.0R, Breakout -9.7R, Engulfing -11.0R, Bollinger -17.1R, RSI divergence -22.2R.
+    V2.12: these five + Ichimoku -11.0R are DISABLED; only VWAP (+14.0R) still sends signals.
   Backtest was one strong downtrend, so mean-reversion (Weak) strategies were punished
   and trend strategies flattered; results are not a promise. Spread/slippage not modelled.
 """
@@ -715,17 +723,14 @@ def lot_size_text(risk_points):
 # V2.7 priority order: Strong -> Medium -> Weak. If several match one candle,
 # the strongest category wins (checked first). V2.8: Ichimoku + VWAP are Weak,
 # so they are checked last and never override a Strong/Medium signal.
+# V2.12: Weak strategies disabled except VWAP (they lost -8 to -22R in the
+# 69-day backtest and kept losing live). Disabled functions stay defined
+# below so they can be re-enabled by adding them back here.
 STRATEGY_FUNCTIONS = [
     build_signal,        # STRONG: EMA Pullback (V2.7 baseline)
     stochastic_signal,   # MEDIUM
     fib_signal,          # MEDIUM
-    macd_signal,         # WEAK
-    bollinger_signal,    # WEAK
-    breakout_signal,     # WEAK
-    engulfing_signal,    # WEAK
-    rsi_divergence_signal,  # WEAK
-    ichimoku_signal,     # V2.8 WEAK
-    vwap_signal,         # V2.8 WEAK
+    vwap_signal,         # WEAK — kept (backtest +14.0R)
 ]
 
 def validate_live_entry(candidate):
@@ -1076,7 +1081,7 @@ def main(manual=False):
         sr_note = f"সাপোর্ট: {sup:.2f} | রেজিস্ট্যান্স: {res:.2f} (H1 শেষ ৫০ candle)\n"
     lot_note = lot_size_text(sl_points)
     message = (
-        f"🥇 GOLD {candidate['side']} — V2.8\n"
+        f"🥇 GOLD {candidate['side']} — V2.12\n"
         f"{cat_label} — {strat}{star}\n"
         f"{weak_note}"
         f"Entry: {candidate['entry']:.2f} (live quote)\n"
