@@ -59,7 +59,7 @@ GOLD_CLOSED = dict(GOLD_TRADE, result="WIN",
 GOLD_OUTCOME_KEY = ("outcome:gold:2026-12-02T09:00:00-05:00|Strong EMA|WIN|"
                     "2026-12-02T19:30:00+06:00")
 
-SAVE_CMD = ('bash scripts/save_state.sh "update V2.3 signal state" '
+SAVE_CMD = ('bash scripts/save_state.sh "update V2.18 signal state" '
             'sent_journal.jsonl state.json calendar_cache.json')
 
 
