@@ -34,6 +34,8 @@ import pandas as pd
 import requests
 import yfinance as yf
 
+import state_io  # V2.18 Phase 4 item 1: shared atomic writes
+
 BD = timezone(timedelta(hours=6))
 UTC = timezone.utc
 ET = ZoneInfo("America/New_York")  # NFP release timezone (EST/EDT via zoneinfo)
@@ -411,10 +413,11 @@ def _fetch_calendar_events(now):
             events = response.json()
             if not isinstance(events, list):
                 raise ValueError("Calendar response is not a list")
-            CALENDAR_CACHE.write_text(json.dumps(
-                {"fetched_at": now.isoformat(),
-                 "fetched_week": _iso_week(now), "events": events},
-                ensure_ascii=False), encoding="utf-8")
+            # V2.18 Phase 4 item 1: atomic write (was direct write_text).
+            state_io.atomic_write_json(CALENDAR_CACHE, {
+                "fetched_at": now.isoformat(),
+                "fetched_week": _iso_week(now), "events": events},
+                indent=None)
             return events, "live"
         except Exception as exc:
             errors.append(f"{url}: {exc}")
