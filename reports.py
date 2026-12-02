@@ -142,7 +142,7 @@ def calendar_report(currencies=None, pair=None):
     send_chart(fig, f"📅 {label} Economic Calendar — বাংলাদেশ সময়। লাল=High, কমলা=Medium, হলুদ=Low impact।")
 
 def get_market(period, interval):
-    data = yf.download(SYMBOL, period=period, interval=interval, progress=False, auto_adjust=False, threads=False)
+    data = yf.download(SYMBOL, period=period, interval=interval, progress=False, auto_adjust=False, threads=False, timeout=30)
     if data is None or data.empty: raise RuntimeError("Gold market data unavailable from Yahoo Finance")
     if isinstance(data.columns, pd.MultiIndex): data.columns = data.columns.get_level_values(0)
     data = data.dropna().copy()
