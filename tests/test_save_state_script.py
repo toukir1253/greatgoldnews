@@ -26,13 +26,19 @@ FAKE_GH = '''#!/usr/bin/env python3
 """Fake `gh` for tests: the contents API against a local bare repo.
 
 Env: FAKE_GH_REMOTE (bare repo path), FAKE_GH_LOG (call log),
-FAKE_GH_FAIL=1 (every call fails).
+FAKE_GH_FAIL=1 (every call fails),
+FAKE_GH_FAIL_FILES="a.json,b.jsonl" (PUT fails for those basenames),
+FAKE_GH_SLOW_FILE="state.json" + FAKE_GH_SLOW_SECS=5 (PUT sleeps
+that long before committing — lets a test kill the caller mid-upload).
 """
-import base64, json, os, subprocess, sys, tempfile
+import base64, json, os, subprocess, sys, tempfile, time
 
 REMOTE = os.environ["FAKE_GH_REMOTE"]
 LOG = os.environ.get("FAKE_GH_LOG", "")
 FAIL = os.environ.get("FAKE_GH_FAIL") == "1"
+FAIL_FILES = set(os.environ.get("FAKE_GH_FAIL_FILES", "").split(",")) - {""}
+SLOW_FILE = os.environ.get("FAKE_GH_SLOW_FILE", "")
+SLOW_SECS = float(os.environ.get("FAKE_GH_SLOW_SECS", "5"))
 
 
 def log(line):
@@ -81,6 +87,10 @@ def main():
         print(result.stdout.decode().strip())
         return
     # PUT: create or update the file in the bare repo.
+    if os.path.basename(path) in FAIL_FILES:
+        fail("HTTP 500: fake gh refuses this file")
+    if os.path.basename(path) == SLOW_FILE:
+        time.sleep(SLOW_SECS)
     content = base64.b64decode(fields["content"])
     given_sha = fields.get("sha", "")
     current = git("rev-parse", f"main:{path}")
