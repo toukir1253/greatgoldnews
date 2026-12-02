@@ -427,5 +427,13 @@
     }
   ],
   "summary": "2026-12-01",
-  "pending_report": null
+  "pending_report": null,
+  "price_alerts": {
+    "সাপোর্ট": {
+      "armed": true
+    },
+    "রেজিস্ট্যান্স": {
+      "armed": true
+    }
+  }
 }
