@@ -27,6 +27,7 @@ import json
 import math
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -35,6 +36,7 @@ import yfinance as yf
 
 BD = timezone(timedelta(hours=6))
 UTC = timezone.utc
+ET = ZoneInfo("America/New_York")  # NFP release timezone (EST/EDT via zoneinfo)
 
 ATR_N = 20
 PIVOT_N = 5
@@ -81,11 +83,16 @@ _DECIMALS = {"XAUUSD": 2, "XAGUSD": 2, "WTI": 2, "BTCUSD": 0,
 CAL_URLS = ["https://nfs.faireconomy.media/ff_calendar_thisweek.json",
             "https://cdn-nfs.faireconomy.media/ff_calendar_thisweek.json"]
 CALENDAR_CACHE = Path("calendar_cache.json")
-CALENDAR_MAX_AGE_HOURS = 36
+CALENDAR_MAX_AGE_HOURS = 168  # 7 days (V2.18 Phase 3) — same value in bot.py:86; keep both in sync
 # News window: skip a signal if a high-impact event for the pair's
 # currencies is 30 min in the past to 60 min in the future.
 NEWS_BEFORE_MIN = 30
 NEWS_AFTER_MIN = 60
+# Cached-event window (V2.18 Phase 3): an event read from the cache
+# (live feed down) blocks +/-120 min — a wide margin, because the
+# cached times may be stale.
+NEWS_CACHE_BEFORE_MIN = 120
+NEWS_CACHE_AFTER_MIN = 120
 
 
 def _fmt(pair, value):
@@ -302,12 +309,99 @@ def _lot_size(pair, risk, last_price):
 
 
 # ---------------------------------------------------------------------------
-# News filter (mirrors bot.py high_impact_news_blackout, but fail-OPEN:
-# if the feed is unreachable, log it and proceed WITHOUT the filter —
-# a calendar outage must never block DAT signals).
+# News filter (V2.18 Phase 3 — FAIL-CLOSED, Final Scope).
+#
+# The calendar feed (ForexFactory this-week JSON) is fetched live on
+# every scheduled run; on success the cache is rewritten with
+# fetched_at + fetched_week (ISO week, e.g. "2026-W49"). A cache is
+# VALID only if its fetched_week matches the current ISO week AND it
+# is at most CALENDAR_MAX_AGE_HOURS (7 days) old — age alone is not
+# enough, because last week's cache would block at the wrong times.
+# Old caches without fetched_week are stale by definition.
+#
+# Blocking rules (news_blocked), in order:
+# 1. Live calendar: a High-impact event for the pair's currencies
+#    blocks within -30/+60 min (NEWS_BEFORE_MIN/AFTER_MIN).
+# 2. Valid cache: the same events block within +/-120 min
+#    (NEWS_CACHE_BEFORE_MIN/AFTER_MIN) — a wide margin, because
+#    cached times may be stale.
+# 3. Calendar unavailable (live fetch failed AND no valid cache) —
+#    fail-closed. Two conditions must BOTH hold: (a) the calendar
+#    status is "unavailable", and (b) now is inside a USD
+#    High-impact window. The window's event sources, in priority
+#    order: (i) a stale cache's USD High events, checked with the
+#    wide +/-120 min window (however old the cache is); (ii) if
+#    there is no cache at all, the hardcoded NFP guard — first
+#    Friday of the month, 08:30 ET, +/-60 min. All 7 pairs carry
+#    USD, so all 7 are blocked in that window.
+#
+# LIMITATION (documented, Final Scope): NFP is the ONLY hardcoded
+# guard. CPI (monthly, on varying weekdays) and FOMC (8x/year, on
+# varying dates) have NO hardcoded guard — their dates cannot be
+# derived from a fixed rule. When the calendar is unavailable
+# outside the NFP window, DAT signals proceed with that residual
+# risk. Gold's filter (bot.py high_impact_news_blackout) is
+# fail-closed too and shares the same cache-validity rule, but its
+# window (-15/+30 min) is unchanged.
+#
+# /forecast and /analysis call check_pair() directly and never call
+# news_blocked(), so they are unaffected by this filter.
 # ---------------------------------------------------------------------------
 
+def _iso_week(dt):
+    """ISO week label of a datetime, e.g. "2026-W49" (UTC-based)."""
+    iso = dt.isocalendar()
+    return f"{iso.year}-W{iso.week:02d}"
+
+
+def _cache_is_valid(cached, now):
+    """A cached calendar is usable only if it carries an events list,
+    is at most CALENDAR_MAX_AGE_HOURS old, and was fetched in the
+    current ISO week (fetched_week). Old caches without fetched_week
+    are stale by definition. Shared with bot.py's gold blackout so
+    gold and DAT never disagree about the same cache file."""
+    try:
+        if not isinstance(cached.get("events"), list):
+            return False
+        fetched = datetime.fromisoformat(cached["fetched_at"])
+        if fetched.tzinfo is None:
+            fetched = fetched.replace(tzinfo=UTC)
+        age = (now - fetched.astimezone(UTC)).total_seconds()
+        if not 0 <= age <= CALENDAR_MAX_AGE_HOURS * 3600:
+            return False
+        return cached.get("fetched_week") == _iso_week(now)
+    except Exception:
+        return False
+
+
+def _in_nfp_window(now):
+    """True if now is within +/-60 minutes of the US Non-Farm Payrolls
+    release: the first Friday of the month, 08:30 ET
+    (America/New_York, so EST/EDT is handled by zoneinfo — 08:30 ET
+    is 13:30 UTC in winter (EST, UTC-5) and 12:30 UTC in summer
+    (EDT, UTC-4)).
+
+    LIMITATION (documented, Final Scope): NFP is the ONLY hardcoded
+    guard. CPI and FOMC have NO hardcoded guard — CPI is monthly on
+    varying weekdays and FOMC meets 8x/year on varying dates, so
+    their times cannot be derived from a fixed rule. When the
+    calendar is unavailable outside the NFP window, DAT signals
+    proceed with that residual risk."""
+    et = now.astimezone(ET)
+    first = et.replace(day=1, hour=8, minute=30, second=0, microsecond=0)
+    days_to_friday = (4 - first.weekday()) % 7
+    nfp = first + timedelta(days=days_to_friday)
+    return abs((et - nfp).total_seconds()) <= 60 * 60
+
+
 def _fetch_calendar_events(now):
+    """Return (events, source); source is "live", "cache" or
+    "unavailable". Live success rewrites the cache (fetched_at +
+    fetched_week). A valid cache is returned as "cache". A stale
+    cache is NOT trusted as the calendar, but its events are still
+    returned with source "unavailable" so the fail-closed rule can
+    check them with the wide +/-120 min window. No cache at all
+    returns (None, "unavailable") — the NFP guard decides then."""
     events, errors = None, []
     for url in CAL_URLS:
         try:
@@ -318,35 +412,74 @@ def _fetch_calendar_events(now):
             if not isinstance(events, list):
                 raise ValueError("Calendar response is not a list")
             CALENDAR_CACHE.write_text(json.dumps(
-                {"fetched_at": now.isoformat(), "events": events},
+                {"fetched_at": now.isoformat(),
+                 "fetched_week": _iso_week(now), "events": events},
                 ensure_ascii=False), encoding="utf-8")
             return events, "live"
         except Exception as exc:
             errors.append(f"{url}: {exc}")
     try:
         cached = json.loads(CALENDAR_CACHE.read_text(encoding="utf-8"))
-        fetched = datetime.fromisoformat(cached["fetched_at"])
-        if fetched.tzinfo is None:
-            fetched = fetched.replace(tzinfo=UTC)
-        age = (now - fetched.astimezone(UTC)).total_seconds()
-        if 0 <= age <= CALENDAR_MAX_AGE_HOURS * 3600 and isinstance(cached.get("events"), list):
+        if _cache_is_valid(cached, now):
+            fetched = datetime.fromisoformat(cached["fetched_at"])
+            if fetched.tzinfo is None:
+                fetched = fetched.replace(tzinfo=UTC)
+            age = (now - fetched.astimezone(UTC)).total_seconds()
             print(f"DAT news: using cached calendar ({age / 3600:.1f}h old)")
             return cached["events"], "cache"
+        if isinstance(cached.get("events"), list):
+            print("DAT news: cached calendar is stale (wrong ISO week or "
+                  "older than 7 days) — fail-closed.")
+            return cached["events"], "unavailable"
     except Exception as exc:
         errors.append(f"cache: {exc}")
-    print("DAT news: calendar unavailable, proceeding WITHOUT news filter.",
+    print("DAT news: calendar unavailable (no usable cache) — fail-closed: "
+          "DAT signals blocked only inside the NFP guard window.",
           "Errors:", " | ".join(errors))
     return None, "unavailable"
 
 
-def news_blocked(pair, now=None, events=None):
-    """True if a high-impact event for the pair's currencies falls within
-    the news window around now. False (proceed) when the feed is down."""
+_FETCH = object()  # sentinel: news_blocked() fetches the calendar itself
+
+
+def news_blocked(pair, now=None, events=_FETCH, source=None):
+    """True if a DAT signal for `pair` must be skipped because of news.
+
+    V2.18 Phase 3 (fail-closed, Final Scope):
+    - Calendar live or from a valid cache: a High-impact event for
+      the pair's currencies blocks within the window around now —
+      live: -30/+60 min; cached: +/-120 min (stale times get a wide
+      margin).
+    - Calendar unavailable (fetch failed and no valid cache): the
+      fail-closed rule applies. Its event sources, in priority
+      order: (1) a stale cache's USD High events, checked with the
+      wide +/-120 min window; (2) if there is no cache at all, the
+      hardcoded NFP guard — first Friday of the month, 08:30 ET,
+      +/-60 min. All 7 pairs carry USD, so all 7 are blocked in
+      that window; a pair without USD would not be.
+    - /forecast and /analysis call check_pair() directly and never
+      call this, so they are unaffected.
+    LIMITATION: CPI and FOMC have NO hardcoded guard (see
+    _in_nfp_window) — outside the NFP window with no calendar, DAT
+    signals proceed with that residual risk."""
     now = now or datetime.now(UTC)
+    if events is _FETCH:
+        events, source = _fetch_calendar_events(now)
     if events is None:
-        events, _source = _fetch_calendar_events(now)
+        # No calendar and no cache at all: NFP hardcoded guard only.
+        if "USD" not in PAIRS[pair]["currencies"]:
+            return False
+        blocked = _in_nfp_window(now)
+        if blocked:
+            print(f"DAT news: blocked {pair} — calendar unavailable, "
+                  "inside the NFP guard window (first Friday 08:30 ET).")
+        return blocked
     if not events:
         return False
+    if source in ("cache", "unavailable"):
+        before, after = NEWS_CACHE_BEFORE_MIN, NEWS_CACHE_AFTER_MIN
+    else:
+        before, after = NEWS_BEFORE_MIN, NEWS_AFTER_MIN
     wanted = set(PAIRS[pair]["currencies"])
     for event in events:
         if event.get("country") not in wanted or event.get("impact") != "High":
@@ -358,7 +491,7 @@ def news_blocked(pair, now=None, events=None):
         except (KeyError, TypeError, ValueError):
             continue
         minutes = (event_time - now).total_seconds() / 60
-        if -NEWS_BEFORE_MIN <= minutes <= NEWS_AFTER_MIN:
+        if -before <= minutes <= after:
             print(f"DAT news: blocked {pair} — {event.get('title', 'high-impact event')}")
             return True
     return False
@@ -802,11 +935,12 @@ def run_dat_check(state):
     today = now.astimezone(BD).strftime("%Y-%m-%d")
     fresh = []
     events = None
+    _src = "unavailable"
     try:
         events, _src = _fetch_calendar_events(now)
     except Exception as exc:
         print("DAT news: calendar fetch failed:", exc)
-        events = None
+        events, _src = None, "unavailable"
     for pair in PAIRS:
         try:
             rec = check_pair(pair)
@@ -816,8 +950,12 @@ def run_dat_check(state):
         sig = rec.get("signal")
         if not sig:
             continue
-        # News filter (fail-open: events=None means proceed).
-        if events and news_blocked(pair, now=now, events=events):
+        # News filter (V2.18 Phase 3, fail-closed): news_blocked()
+        # decides from (events, source) — live/cache windows, the
+        # stale-cache +/-120 min rule, or the NFP guard when there
+        # is no cache at all. /forecast and /analysis never reach
+        # here (they call check_pair directly).
+        if news_blocked(pair, now=now, events=events, source=_src):
             continue
         # One open DAT trade at a time per pair (as in the backtest).
         if any(t.get("pair") == pair for t in dat["open"]):
