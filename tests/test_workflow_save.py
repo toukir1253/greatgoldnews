@@ -5,6 +5,7 @@ gate, timeout, distinct failure alert), and save-step simulations
 push failure fails the step / bot-failure save still runs)."""
 import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -189,43 +190,41 @@ def test_workflow_has_timeout_validate_gate_and_alert(name, engine):
     assert "gold-bot-shared-state" in text
 
 
-def test_workflow_save_scripts_contain_retry_and_postpush_verify():
-    for name in ("signal.yml", "news.yml"):
+def test_workflow_save_step_calls_save_state_script():
+    """The save logic lives in scripts/save_state.sh (git push retry +
+    API fallback + post-push verify); the workflow only calls it."""
+    script = (REPO / "scripts" / "save_state.sh").read_text(encoding="utf-8")
+    assert "for attempt in 1 2 3" in script
+    assert "git pull --rebase && git push" in script
+    assert "postpush" in script
+    assert "git status --porcelain --untracked-files=no" in script
+    assert "api_fallback" in script
+    for name, files in (
+            ("signal.yml", 'sent_journal.jsonl state.json calendar_cache.json'),
+            ("news.yml", 'sent_journal.jsonl news_state.json '
+                         'news_calendar_cache.json calendar_cache.json')):
         text = _read_workflow(name)
-        assert "for attempt in 1 2 3" in text
-        assert "git pull --rebase && git push" in text
-        assert "postpush" in text
-        assert "git status --porcelain" in text
+        assert "bash scripts/save_state.sh" in text
+        assert files in text
+        assert "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}" in text
+        # The old inline save script is gone.
+        assert "for attempt in 1 2 3" not in text
+        assert "postpush" not in text
 
 
 # ------------------------------------------------------- save-step simulation
 
-SAVE_SCRIPT = """git config user.name "gold-bot"
-git config user.email "bot@users.noreply.github.com"
-git add state.json
-if [ -f sent_journal.jsonl ]; then git add sent_journal.jsonl; fi
-if git diff --cached --quiet; then
-  echo "No state changes to save."
-else
-  git commit -m "update V2.3 signal state"
-  pushed=0
-  for attempt in 1 2 3; do
-    if git pull --rebase && git push; then pushed=1; break; fi
-    echo "Push attempt $attempt failed; retrying..."
-    sleep 1
-  done
-  if [ "$pushed" != "1" ]; then echo "ERROR: push failed after 3 attempts"; exit 1; fi
-  rm -rf /tmp/postpush && mkdir -p /tmp/postpush
-  git show HEAD:state.json > /tmp/postpush/state.json
-  python3 scripts/validate_state.py /tmp/postpush/state.json
-  test -z "$(git status --porcelain)"
-fi
-"""
+SAVE_CMD = ('bash scripts/save_state.sh "update V2.3 signal state" '
+            'sent_journal.jsonl state.json calendar_cache.json')
+SAVE_ENV = {"SAVE_RETRY_DELAY": "0"}
 
 
-def _run(cmd, cwd, check=False):
+def _run(cmd, cwd, env=None, check=False):
+    merged = dict(os.environ)
+    if env:
+        merged.update(env)
     return subprocess.run(cmd, cwd=cwd, shell=True, capture_output=True,
-                          text=True, timeout=120)
+                          text=True, timeout=120, env=merged)
 
 
 @pytest.fixture()
@@ -238,8 +237,8 @@ def _git_repo(tmp_path):
     _run("git config user.name t && git config user.email t@t", cwd=work)
     shutil.copy(BACKUP / "state.json", work / "state.json")
     (work / "scripts").mkdir()
-    shutil.copy(REPO / "scripts" / "validate_state.py",
-                work / "scripts" / "validate_state.py")
+    for name in ("validate_state.py", "save_state.sh"):
+        shutil.copy(REPO / "scripts" / name, work / "scripts" / name)
     _run("git add -A && git commit -qm init && git push -q -u origin main",
          cwd=work)
     return work, remote
@@ -252,7 +251,7 @@ def _head_count(work):
 def test_save_no_changes_makes_no_commit(_git_repo):
     work, _ = _git_repo
     before = _head_count(work)
-    result = _run(SAVE_SCRIPT, cwd=work)
+    result = _run(SAVE_CMD, cwd=work, env=SAVE_ENV)
     assert result.returncode == 0
     assert "No state changes" in result.stdout
     assert _head_count(work) == before
@@ -263,10 +262,10 @@ def test_save_one_change_one_commit_then_no_duplicate(_git_repo):
     state = json.loads((work / "state.json").read_text(encoding="utf-8"))
     state["count"] += 1
     (work / "state.json").write_text(json.dumps(state), encoding="utf-8")
-    assert _run(SAVE_SCRIPT, cwd=work).returncode == 0
+    assert _run(SAVE_CMD, cwd=work, env=SAVE_ENV).returncode == 0
     assert _head_count(work) == 2
     # Second run with no new changes: no second commit.
-    assert _run(SAVE_SCRIPT, cwd=work).returncode == 0
+    assert _run(SAVE_CMD, cwd=work, env=SAVE_ENV).returncode == 0
     assert _head_count(work) == 2
 
 
@@ -283,7 +282,7 @@ def test_save_bot_failure_still_saves_valid_state_and_journal(_git_repo):
         encoding="utf-8")
     assert V.main([str(work / "state.json"),
                    str(work / "sent_journal.jsonl")]) == 0
-    assert _run(SAVE_SCRIPT, cwd=work).returncode == 0
+    assert _run(SAVE_CMD, cwd=work, env=SAVE_ENV).returncode == 0
     assert _head_count(work) == 2
     assert "sent_journal.jsonl" in _run(
         "git show --name-only --pretty=format: HEAD", cwd=work).stdout
@@ -302,7 +301,7 @@ def test_push_failure_fails_the_step(_git_repo):
     state["count"] += 1
     (work / "state.json").write_text(json.dumps(state), encoding="utf-8")
     _run("git remote remove origin", cwd=work)
-    result = _run(SAVE_SCRIPT, cwd=work)
+    result = _run(SAVE_CMD, cwd=work, env=SAVE_ENV)
     assert result.returncode != 0
     assert "push failed after 3 attempts" in result.stdout
     # The local commit exists (not lost locally); the step still failed,
