@@ -57,6 +57,8 @@ import pandas as pd
 import requests
 import yfinance as yf
 
+import dat_signals  # DAT 7-pair signals (Part 1) — additional, gold logic untouched
+
 SYMBOL = "GC=F"  # Yahoo gold-futures proxy; not broker spot XAU/USD
 MAX_SIGNALS = 999  # V2.7: effectively unlimited — no daily signal limit (was 8 in V2.5)
 MIN_GAP_MINUTES = 45
@@ -129,6 +131,7 @@ def load_state():
         "seen_candles": raw.get("seen_candles", []),  # V2.3: candles already alerted
         "open": raw.get("open", []),
         "history": raw.get("history", []),
+        "dat": raw.get("dat", {}) if isinstance(raw.get("dat"), dict) else {},  # DAT 7-pair state (Part 1)
         "summary": raw.get("summary", ""),
         "pending_report": raw.get("pending_report", None),
     }
@@ -952,8 +955,178 @@ def is_today_bd(iso_time, today):
         return False
 
 
-def price_command():
-    """V2.13 /price: live SPOT XAU/USD (gold-api) + GC=F futures for reference."""
+# V2.15: pair-aware commands — MANUAL_PAIR comes from the workflow dispatch
+# input manual_pair (set by the Cloudflare Worker). Empty = gold (XAUUSD),
+# preserving the pre-V2.15 behavior exactly.
+PAIR_ALIASES = {"GOLD": "XAUUSD", "SILVER": "XAGUSD", "USOIL": "WTI", "OIL": "WTI"}
+PAIR_BN = {"XAUUSD": "সোনা", "XAGUSD": "সিলভার", "WTI": "তেল", "BTCUSD": "বিটকয়েন",
+           "GBPUSD": "পাউন্ড", "USDJPY": "ইয়েন", "EURUSD": "ইউরো"}
+DAT_BACKTEST = Path("dat_backtest.json")
+
+
+def manual_pair():
+    """Canonical pair from MANUAL_PAIR env (or None = gold default).
+    Raises ValueError on an unknown pair name."""
+    raw = os.getenv("MANUAL_PAIR", "").strip().upper()
+    if not raw:
+        return None
+    canon = PAIR_ALIASES.get(raw, raw)
+    if canon not in dat_signals.PAIRS:
+        raise ValueError(f"অজানা পেয়ার: {raw}। সঠিক পেয়ার: {', '.join(dat_signals.PAIRS)}")
+    return canon
+
+
+def dat_signal_for_pair(pair):
+    """Manual /signal with a pair: DAT check for that pair only (never the
+    gold strategies, never blocked by the gold 45-min gap). Replies only to
+    the requester via send() (REPLY_TO). Marks the setup seen + open so the
+    scheduled run does not re-send it."""
+    bn = PAIR_BN.get(pair, pair)
+    state = load_state()
+    try:
+        rec = dat_signals.check_pair(pair)
+    except Exception as exc:
+        print(f"DAT manual check failed for {pair}: {exc}")
+        send(f"⚠️ {bn} ({pair}): সিগন্যাল চেক করা যায়নি। কারণ: {str(exc)[:300]}")
+        return
+    sig = rec.get("signal")
+    if not sig:
+        send(f"🔎 {bn} ({pair}): এখন ভালো BUY/SELL সেটআপ নেই। নিরাপত্তার কারণে জোর করে কোনো সিগন্যাল দেওয়া হয়নি।")
+        return
+    if dat_signals.news_blocked(pair):
+        send(f"📰 {bn} ({pair}): এই মুহূর্তে উচ্চ-প্রভাবের নিউজের সময়, তাই সিগন্যাল বন্ধ।")
+        return
+    dat = state.get("dat", {})
+    if not isinstance(dat, dict):
+        dat = {}
+        state["dat"] = dat
+    seen_key = f"{pair}|{sig['entry_bar']}|{sig['side']}"
+    if seen_key in dat.get("seen", []):
+        send(f"🔎 {bn} ({pair}): এই সেটআপের সিগন্যাল আগেই পাঠানো হয়েছে।")
+        return
+    if any(t.get("pair") == pair for t in dat.get("open", [])):
+        send(f"🔎 {bn} ({pair}): এই পেয়ারে ইতিমধ্যে একটি চলমান DAT সিগন্যাল আছে।")
+        return
+    send(dat_signals.format_dat_signal(sig, pair))
+    dat.setdefault("seen", []).append(seen_key)
+    dat["seen"] = dat["seen"][-100:]
+    today = datetime.now(UTC).astimezone(BD).strftime("%Y-%m-%d")
+    day_key = f"{pair}|{today}"
+    dat.setdefault("day_counts", {})[day_key] = dat.setdefault("day_counts", {}).get(day_key, 0) + 1
+    dat.setdefault("open", []).append({
+        "pair": pair, "side": sig["side"], "pattern": sig["pattern"],
+        "entry": sig["entry"], "sl": sig["sl"], "tp1": sig["tp1"],
+        "tp2": sig["tp2"], "risk": sig["risk"], "lot": sig["lot"],
+        "spread": dat_signals.PAIRS[pair]["spread"],
+        "dir": 1 if sig["side"] == "BUY" else -1,
+        "entry_bar": sig["entry_bar"], "tp1_done": False,
+        "r_banked": 0.0,
+    })
+    save_state(state)
+
+
+def pair_price_command(pair):
+    """V2.15 fallback /price for one non-gold pair (the Worker answers fast
+    directly; this runs only when the Worker falls back to GitHub dispatch)."""
+    info = dat_signals.PAIRS[pair]
+    ticker = info["ticker"]
+    bn = PAIR_BN.get(pair, pair)
+    spot = None
+    if pair == "XAGUSD":
+        try:
+            resp = requests.get("https://api.gold-api.com/price/XAG", timeout=10)
+            resp.raise_for_status()
+            spot = float(resp.json()["price"])
+        except Exception as exc:
+            print("XAG spot unavailable:", exc)
+    fut_price, fut_age = None, None
+    try:
+        quote = yf.download(ticker, period="1d", interval="1m", progress=False,
+                            auto_adjust=False, threads=False)
+        if quote is not None and not quote.empty:
+            if isinstance(quote.columns, pd.MultiIndex):
+                quote.columns = quote.columns.get_level_values(0)
+            quote = quote.dropna(subset=["Close"])
+            fut_stamp = pd.Timestamp(quote.index[-1])
+            fut_stamp = fut_stamp.tz_localize("UTC") if fut_stamp.tzinfo is None else fut_stamp.tz_convert("UTC")
+            fut_price = float(quote["Close"].iloc[-1])
+            fut_age = (pd.Timestamp.now(tz="UTC") - fut_stamp).total_seconds()
+    except Exception as exc:
+        print("Pair quote unavailable:", exc)
+    change_txt = ""
+    try:
+        daily = yf.download(ticker, period="5d", interval="1d", progress=False,
+                            auto_adjust=False, threads=False)
+        if daily is not None and not daily.empty:
+            if isinstance(daily.columns, pd.MultiIndex):
+                daily.columns = daily.columns.get_level_values(0)
+            prev_close = float(daily["Close"].dropna().iloc[-2])
+            ref = spot if spot is not None else fut_price
+            if ref is not None:
+                change_txt = f"গতকালের ক্লোজ থেকে: {(ref / prev_close - 1) * 100:+.2f}%"
+    except Exception as exc:
+        print("Pair change unavailable:", exc)
+    if spot is None and fut_price is None:
+        send(f"📊 {bn} PRICE ({pair})\nলাইভ দাম পাওয়া যায়নি — একটু পরে আবার চেষ্টা করো।")
+        return
+    decimals = 4 if pair in ("GBPUSD", "EURUSD") else 2
+    stamp = pd.Timestamp.now(tz="UTC").astimezone(BD).strftime("%d %b, %I:%M %p")
+    lines = [f"📊 {bn} PRICE ({pair}) — {stamp} (বাংলাদেশ)"]
+    if spot is not None:
+        lines.append(f"স্পট (XAG/USD): {spot:.2f}")
+    if fut_price is not None:
+        label = "ফিউচার (SI=F)" if pair == "XAGUSD" else f"দাম ({ticker})"
+        lines.append(f"{label}: {fut_price:.{decimals}f} ({fut_age:.0f}s আগের)")
+    if change_txt:
+        lines.append(change_txt)
+    if pair == "WTI":
+        lines.append("Exness-এ এই তেলের নাম USOIL (Standard: USOILm)।")
+    send("\n".join(lines))
+
+
+def dat_performance_command(pair):
+    """V2.15 /performance for one DAT pair: backtest numbers from
+    dat_backtest.json + live DAT stats from state.json."""
+    bn = PAIR_BN.get(pair, pair)
+    try:
+        bt = json.loads(DAT_BACKTEST.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print("dat_backtest.json unreadable:", exc)
+        send(f"📊 PERFORMANCE — {bn} ({pair})\nব্যাকটেস্টের তথ্য পাওয়া যায়নি।")
+        return
+    per = bt.get("per_pair", {}).get(pair)
+    state = load_state()
+    dat = state.get("dat", {}) if isinstance(state.get("dat"), dict) else {}
+    stats = dat.get("stats", {}).get(pair, {})
+    lines = [f"📊 PERFORMANCE — {bn} ({pair}) — DAT স্ট্র্যাটেজি\n"]
+    if per:
+        lines.append(
+            f"ব্যাকটেস্ট (~৬০ দিন, 15m): {per['total_trades']} ট্রেড | "
+            f"Win rate {per['win_rate_pct']:.1f}% | নেট {per['total_net_R']:+.2f}R | "
+            f"PF {per['profit_factor']:.2f}"
+        )
+    else:
+        lines.append("এই পেয়ার কখনো ব্যাকটেস্ট করা হয়নি — নিচের লাইভ ফলই একমাত্র তথ্য।")
+    decided = stats.get("wins", 0) + stats.get("losses", 0)
+    win_rate = (stats.get("wins", 0) / decided * 100) if decided else 0.0
+    lines.append(
+        f"লাইভ DAT (বট চালুর পর): WIN {stats.get('wins', 0)} | LOSS {stats.get('losses', 0)} | "
+        f"Timeout {stats.get('timeouts', 0)} | নেট {stats.get('net_R', 0.0):+.2f}R | "
+        f"Win rate {win_rate:.0f}%"
+    )
+    lines.append(
+        "\n⚠️ DAT স্ট্র্যাটেজি ব্যাকটেস্টে ব্রেক-ইভেন (+0.06R, 240 ট্রেড, 42.1%) — "
+        "লাভের গ্যারান্টি নেই, আগে demo-তে যাচাই করো।"
+    )
+    send("\n".join(lines))
+
+
+def price_command(pair=None):
+    """V2.13 /price: live SPOT XAU/USD (gold-api) + GC=F futures for reference.
+    V2.15: pair given (not XAUUSD) → that pair's price (pair_price_command)."""
+    if pair is not None and pair != "XAUUSD":
+        pair_price_command(pair)
+        return
     spot = spot_quote()
     quote = yf.download(SYMBOL, period="1d", interval="1m", progress=False,
                         auto_adjust=False, threads=False)
@@ -996,10 +1169,15 @@ def price_command():
     send("\n".join(lines))
 
 
-def news_command():
+def news_command(pair=None):
     """V2.8 /news: latest 5 relevant gold/USD headlines on demand.
     Reads the feeds directly and does NOT mark anything seen, so the 10-min
-    auto news (news.py) is not disturbed and headlines are not spammed."""
+    auto news (news.py) is not disturbed and headlines are not spammed.
+    V2.15: pair given (not XAUUSD) → that pair's headlines."""
+    if pair is not None and pair != "XAUUSD":
+        from news import get_pair_headlines
+        send(get_pair_headlines(pair))
+        return
     from news import NEWS_FEEDS, fetch_feed, is_relevant, classify_impact, bd_time
     items = []
     for source, url in NEWS_FEEDS:
@@ -1042,9 +1220,13 @@ def news_command():
     send("\n".join(lines))
 
 
-def performance_command():
+def performance_command(pair=None):
     """V2.8 /performance: per-strategy WIN/LOSS/TIMEOUT + win-rate from
-    state.json history (last 300 closed trades) plus open trades."""
+    state.json history (last 300 closed trades) plus open trades.
+    V2.15: pair given (not XAUUSD) → that pair's DAT performance."""
+    if pair is not None and pair != "XAUUSD":
+        dat_performance_command(pair)
+        return
     state = load_state()
     trades = state.get("history", []) + state.get("open", [])
     if not trades:
@@ -1120,6 +1302,25 @@ def main(manual=False):
             print("Outcome report failed:", exc)
     # V2.14: price alerts near the decision-note levels.
     check_price_alerts(state)
+
+    # DAT 7-pair signals (Part 1): additional signals alongside gold.
+    # Placed after the gold outcome reports / price alerts and BEFORE the
+    # gold 45-min gap check on purpose — DAT has its own 2h dedup, so the
+    # gold gap (or a manual run) must not block it, and it still runs when
+    # gold finds no setup or hits the news blackout. Gold logic is untouched.
+    try:
+        for trade in dat_signals.update_dat_outcomes(state):
+            try:
+                send(dat_signals.dat_outcome_report_text(trade))
+            except Exception as exc:
+                print("DAT outcome report failed:", exc)
+        for rec in dat_signals.run_dat_check(state):
+            try:
+                send(dat_signals.format_dat_signal(rec, rec["pair"]))
+            except Exception as exc:
+                print("DAT signal send failed:", exc)
+    except Exception as exc:
+        print("DAT check failed (gold flow unaffected):", exc)
 
     # Manual /signal requests must not trigger the scheduled daily report.
     if not manual:
@@ -1268,17 +1469,25 @@ if __name__ == "__main__":
             command = sys.argv[sys.argv.index("--command") + 1].lower()
         except (ValueError, IndexError):
             raise SystemExit("Missing command after --command")
+        try:
+            pair = manual_pair()
+        except ValueError as exc:
+            send(f"⚠️ /{command}: {exc}")
+            raise SystemExit(0)
         if command == "signal":
-            main(manual=True)
+            if pair is None:
+                main(manual=True)
+            else:
+                dat_signal_for_pair(pair)
         elif command == "price":
-            price_command()
+            price_command(pair)
         elif command == "news":
-            news_command()
+            news_command(pair)
         elif command == "performance":
-            performance_command()
+            performance_command(pair)
         elif command in {"calendar", "forecast", "analysis"}:
             from reports import run_report
-            run_report(command)
+            run_report(command, pair)
         else:
             raise SystemExit(f"Unknown command: {command}")
     else:
