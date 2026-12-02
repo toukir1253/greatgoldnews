@@ -122,14 +122,68 @@ def send(message, parse_mode=None):
         raise RuntimeError("Telegram send failed for all chats: " + "; ".join(errors))
 
 
+def _valid_open_trade(trade):
+    """An open DAT trade needs these fields with these types to be
+    monitored safely; anything else is corrupt data, not a trade."""
+    if not isinstance(trade, dict):
+        return False
+    if not isinstance(trade.get("pair"), str) or not trade.get("pair"):
+        return False
+    if trade.get("side") not in ("BUY", "SELL"):
+        return False
+    for key in ("entry", "sl", "tp1", "tp2", "lot"):
+        if not state_io.is_number(trade.get(key)):
+            return False
+    if not isinstance(trade.get("entry_bar"), str) or not trade.get("entry_bar"):
+        return False
+    return True
+
+
 def load_state():
+    """Tolerant loader (V2.18 Phase 4 item 3).
+
+    Recovery order: file -> .bak -> git HEAD -> raise (never an empty
+    state that a later save could persist). Every key is type-checked;
+    a wrong-typed key resets to its default and is named in one
+    WARNING line. Unknown top-level keys are preserved verbatim
+    (forward-compat). DAT subkeys are validated only when present,
+    so a good state round-trips byte-identical.
+    """
     try:
-        raw = json.loads(STATE.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raw = {}
-    # V2.18 Phase 4 item 7: price_alerts must survive load, or "alert once"
-    # breaks — a fired armed=False was dropped here and check_price_alerts
-    # recreated it armed=True, so the same alert fired every run.
+        raw, source = state_io.load_json_recovered(STATE)
+    except RuntimeError as exc:
+        # Total recovery failure: warn loudly and STOP. A Telegram
+        # restore alert for this case is Phase 4 item 4 (not yet built).
+        print(f"WARNING: load_state failed, refusing empty state: {exc}")
+        raise
+    if source == "bak":
+        print("WARNING: state.json was unreadable; recovered from state.json.bak.")
+    elif source == "git":
+        print("WARNING: state.json and state.json.bak were unreadable; recovered from git HEAD.")
+    elif source == "missing":
+        print("NOTE: state.json not found; starting with an empty state.")
+    bad = []
+
+    def _check(key, typ):
+        if key in raw and not isinstance(raw[key], typ):
+            bad.append(key)
+
+    _check("date", str)
+    _check("last_ts", str)
+    _check("last_candle", str)
+    _check("seen_candles", list)
+    _check("open", list)
+    _check("history", list)
+    _check("summary", str)
+    _check("price_alerts", dict)
+    # count: conversion can no longer crash the run (int() used to sit
+    # outside any try — count "abc"/None killed the whole run).
+    if "count" in raw:
+        try:
+            int(raw["count"])
+        except (TypeError, ValueError):
+            bad.append("count")
+    # price_alerts (item 7): keep the armed-bool normalisation.
     _alerts = raw.get("price_alerts", {})
     if not isinstance(_alerts, dict):
         _alerts = {}
@@ -140,19 +194,79 @@ def load_state():
             if isinstance(entry, dict) else {"armed": True}
             for label, entry in _alerts.items()
         }
-    return {
-        "date": raw.get("date", ""),
-        "count": int(raw.get("count", 0)),
-        "last_ts": raw.get("last_ts", ""),
-        "last_candle": raw.get("last_candle", ""),
-        "seen_candles": raw.get("seen_candles", []),  # V2.3: candles already alerted
-        "open": raw.get("open", []),
-        "history": raw.get("history", []),
-        "dat": raw.get("dat", {}) if isinstance(raw.get("dat"), dict) else {},  # DAT 7-pair state (Part 1)
-        "summary": raw.get("summary", ""),
+    # dat: validate in original key order, so a good state is
+    # byte-identical after load -> save.
+    dat = state_io.pick_dict(raw, "dat")
+    if "dat" in raw and not isinstance(raw["dat"], dict):
+        bad.append("dat")
+    _dat_types = {"seen": list, "open": list, "day_counts": dict,
+                  "stats": dict, "history": list,
+                  "validation_blocks": list, "last_check": str}
+    dat_out = {}
+    for key, value in dat.items():
+        if key not in _dat_types:
+            dat_out[key] = value  # unknown dat keys preserved verbatim
+            continue
+        if not isinstance(value, _dat_types[key]):
+            bad.append(f"dat.{key}")
+            dat_out[key] = [] if _dat_types[key] is list else (
+                {} if _dat_types[key] is dict else "")
+            continue
+        if key == "open":
+            valid_open = []
+            for trade in value:
+                if _valid_open_trade(trade):
+                    valid_open.append(trade)
+                else:
+                    bad.append("dat.open[]")
+            dat_out[key] = valid_open
+        elif key == "history":
+            kept = [t for t in value if isinstance(t, dict)]
+            if len(kept) != len(value):
+                bad.append("dat.history[]")
+            dat_out[key] = kept
+        elif key == "stats":
+            kept = {k: v for k, v in value.items() if isinstance(v, dict)}
+            if len(kept) != len(value):
+                bad.append("dat.stats[]")
+            dat_out[key] = kept
+        elif key == "seen":
+            kept = [s for s in value if isinstance(s, str)]
+            if len(kept) != len(value):
+                bad.append("dat.seen[]")
+            dat_out[key] = kept
+        else:
+            dat_out[key] = value
+    # Gold lists: dict-only / str-only items.
+    open_trades = [t for t in state_io.pick_list(raw, "open") if isinstance(t, dict)]
+    if len(open_trades) != len(state_io.pick_list(raw, "open")):
+        bad.append("open[]")
+    history = [t for t in state_io.pick_list(raw, "history") if isinstance(t, dict)]
+    if len(history) != len(state_io.pick_list(raw, "history")):
+        bad.append("history[]")
+    seen_candles = [s for s in state_io.pick_list(raw, "seen_candles") if isinstance(s, str)]
+    if len(seen_candles) != len(state_io.pick_list(raw, "seen_candles")):
+        bad.append("seen_candles[]")
+    state = {
+        "date": state_io.pick_str(raw, "date"),
+        "count": state_io.pick_int(raw, "count", 0),
+        "last_ts": state_io.pick_str(raw, "last_ts"),
+        "last_candle": state_io.pick_str(raw, "last_candle"),
+        "seen_candles": seen_candles,
+        "open": open_trades,
+        "history": history,
+        "dat": dat_out,
+        "summary": state_io.pick_str(raw, "summary"),
         "pending_report": raw.get("pending_report", None),
         "price_alerts": _alerts,
     }
+    # Unknown top-level keys preserved verbatim (item 3).
+    for key, value in raw.items():
+        if key not in state:
+            state[key] = value
+    if bad:
+        print(f"WARNING: load_state reset invalid keys to defaults: {', '.join(sorted(set(bad)))}")
+    return state
 
 
 def save_state(state):
