@@ -65,6 +65,101 @@ EXCLUDE_TERMS = (
     "gold medal", "gold mining job",
 )
 
+# Pair-aware /news (V2.15): keyword filter per pair, matched against
+# title/summary case-insensitively. No pair (or XAUUSD) = today's gold/USD
+# news behavior, unchanged. The scheduled auto news in main() is untouched.
+PAIR_KEYWORDS = {
+    "XAUUSD": ("gold", "xau", "bullion", "fed", "dollar", "dxy", "cpi", "fomc", "powell", "interest rate"),
+    "XAGUSD": ("silver", "xag", "gold", "dollar"),
+    "WTI": ("oil", "crude", "opec", "inventory", "eia", "gasoline", "hormuz"),
+    "BTCUSD": ("bitcoin", "btc", "crypto", "etf"),
+    "GBPUSD": ("pound", "sterling", "gbp", "bank of england", "boe", "uk"),
+    "USDJPY": ("yen", "jpy", "bank of japan", "boj", "japan"),
+    "EURUSD": ("euro", "eur", "ecb", "european central bank", "eurozone"),
+}
+PAIR_ALIASES = {"GOLD": "XAUUSD", "SILVER": "XAGUSD", "USOIL": "WTI", "OIL": "WTI"}
+VALID_PAIRS = tuple(PAIR_KEYWORDS)
+PAIR_BN = {"XAUUSD": "সোনা", "XAGUSD": "সিলভার", "WTI": "তেল", "BTCUSD": "বিটকয়েন",
+           "GBPUSD": "পাউন্ড", "USDJPY": "ইয়েন", "EURUSD": "ইউরো"}
+
+
+def normalize_pair(pair):
+    """Canonical pair string, or None for no pair / empty. Raises ValueError on unknown pair."""
+    if pair is None:
+        return None
+    text = str(pair).strip().upper()
+    if not text:
+        return None
+    if text in VALID_PAIRS:
+        return text
+    if text in PAIR_ALIASES:
+        return PAIR_ALIASES[text]
+    raise ValueError(f"অজানা পেয়ার: {pair}. বৈধ পেয়ার: {', '.join(VALID_PAIRS)}")
+
+
+def matches_pair(title, description="", pair=None):
+    """True if a headline matches the pair's keywords (case-insensitive).
+    No pair / XAUUSD = today's gold/USD relevance check."""
+    canon = normalize_pair(pair)
+    if canon is None or canon == "XAUUSD":
+        return is_relevant(title, description)
+    text = f"{title} {description}".lower()
+    if any(term in text for term in EXCLUDE_TERMS):
+        return False
+    return any(term in text for term in PAIR_KEYWORDS[canon])
+
+
+def pair_news_feed_url(pair):
+    """Google News RSS search for a non-gold pair's main keywords."""
+    from urllib.parse import quote
+    terms = " OR ".join(PAIR_KEYWORDS[pair][:3])
+    query = quote(f"({terms}) when:2d")
+    return ("https://news.google.com/rss/search?q=" + query + "&hl=en-US&gl=US&ceid=US:en")
+
+
+def get_pair_headlines(pair=None, limit=5):
+    """On-demand /news text for one pair. Reads feeds directly and does NOT
+    mark anything seen, so the 10-min auto news is not disturbed.
+    Returns the formatted Bengali message string (bot.py sends it)."""
+    canon = normalize_pair(pair)
+    feeds = list(NEWS_FEEDS)
+    if canon is not None and canon != "XAUUSD":
+        feeds.append((f"{canon} market news", pair_news_feed_url(canon)))
+    items = []
+    for source, url in feeds:
+        try:
+            items.extend(fetch_feed(source, url))
+        except Exception as exc:
+            print(f"News feed failed ({source}): {exc}")
+    bn = PAIR_BN.get(canon, "সোনা") if canon else "সোনা"
+    label = f"{bn} ({canon})" if canon else "GOLD / USD"
+    if not items:
+        return f"📰 {label} NEWS\nএই মুহূর্তে কোনো নিউজ ফিড থেকে খবর পাওয়া যায়নি।"
+    seen_links, picked = set(), []
+    ordered = sorted(items, key=lambda x: -x["published"].timestamp())
+    for item in ordered:
+        if not matches_pair(item["title"], item["description"], canon):
+            continue
+        link = (item["link"] or "").strip()
+        if link in seen_links:
+            continue
+        seen_links.add(link)
+        picked.append(item)
+        if len(picked) >= limit:
+            break
+    if not picked:
+        return f"📰 {label} NEWS\nসাম্প্রতিক প্রাসঙ্গিক কোনো শিরোনাম পাওয়া যায়নি।"
+    lines = [f"📰 {label} NEWS — সর্বশেষ {len(picked)}টি\n"]
+    for item in picked:
+        impact, marker = classify_impact(item["title"], item["description"])
+        lines.append(
+            f"{marker} {item['title']}\n"
+            f"🕒 {bd_time(item['published'])} | উৎস: {item['source']}\n"
+            f"🔗 {item['link']}\n"
+        )
+    lines.append("⚠️ শিরোনাম মানেই দামের দিক নয়; এটি BUY/SELL সিগন্যাল নয়।")
+    return "\n".join(lines)
+
 
 def load_state():
     try:
@@ -327,7 +422,10 @@ def already_seen(item, state):
     return False
 
 
-def get_headline_alerts(state, now):
+def get_headline_alerts(state, now, pair=None):
+    """Auto headline alerts. pair=None = today's gold/USD behavior (the
+    scheduled runs call it with no pair, unchanged). A pair filters alerts
+    to that pair's keywords instead."""
     alerts = []
     items = []
     for source, url in NEWS_FEEDS:
@@ -349,7 +447,7 @@ def get_headline_alerts(state, now):
     for item in sorted(items, key=lambda x: x["published"], reverse=True):
         title = item["title"]
         desc = item["description"]
-        if not is_relevant(title, desc):
+        if not matches_pair(title, desc, pair):
             continue
         link_key = canonical_url(item["link"])
         if link_key in unique_links:
