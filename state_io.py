@@ -38,6 +38,7 @@ Scope and limits (honest):
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -126,3 +127,110 @@ def atomic_write_json(path, obj, *, indent=2):
         raise RuntimeError(
             f"atomic write validation failed for {path}: content mismatch")
     return path
+
+
+# ---------------------------------------------------------------------------
+# Loading with recovery (V2.18 Phase 4 item 3 — Load/Restore)
+# ---------------------------------------------------------------------------
+
+def _git_head_json(path):
+    """Best-effort: read *path*'s committed version from git HEAD.
+
+    Returns a dict, or None when unavailable (not a git repo, file not
+    tracked at HEAD, git failed, or the committed content is not a
+    JSON object). Never raises.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "show", f"HEAD:{Path(path).name}"],
+            cwd=str(Path(path).parent), capture_output=True, text=True,
+            timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def load_json_recovered(path):
+    """Load a JSON object from *path*, recovering when it is damaged.
+
+    Returns ``(data, source)`` where source is one of:
+    - ``"file"`` — the file parsed as a JSON object;
+    - ``"missing"`` — no file exists yet (first run); data is ``{}``;
+    - ``"bak"`` — the file was unreadable (missing, truncated,
+      invalid JSON, or not a JSON object) and ``<name>.bak`` parsed;
+    - ``"git"`` — file and ``.bak`` both unusable, but the version
+      committed at git HEAD parsed.
+
+    Raises ``RuntimeError`` when the file exists but is unreadable AND
+    no usable backup exists. Callers must warn loudly and must NOT
+    continue with an empty state that a later save would persist
+    (that silent wipe is exactly what this item fixes). A Telegram
+    restore alert for this case is Phase 4 item 4, not built yet.
+    """
+    path = Path(path)
+    if not path.exists():
+        return {}, "missing"
+    try:
+        data = _load_json_file(path)
+        if not isinstance(data, dict):
+            raise ValueError(f"{path} is not a JSON object")
+        return data, "file"
+    except (OSError, ValueError):
+        pass
+    bak = _bak_path(path)
+    if bak.is_file():
+        try:
+            data = _load_json_file(bak)
+            if isinstance(data, dict):
+                return data, "bak"
+        except (OSError, ValueError):
+            pass
+    data = _git_head_json(path)
+    if data is not None:
+        return data, "git"
+    raise RuntimeError(
+        f"{path} is unreadable and no usable backup exists "
+        f"(.bak missing/corrupt, git HEAD unavailable/corrupt). "
+        f"Refusing to continue with an empty state.")
+
+
+def pick_str(raw, key, default=""):
+    """Return ``raw[key]`` if it is a string, else *default*."""
+    value = raw.get(key, default)
+    return value if isinstance(value, str) else default
+
+
+def pick_list(raw, key):
+    """Return ``raw[key]`` if it is a list, else ``[]``."""
+    value = raw.get(key, [])
+    return value if isinstance(value, list) else []
+
+
+def pick_dict(raw, key):
+    """Return ``raw[key]`` if it is a dict, else ``{}``."""
+    value = raw.get(key, {})
+    return value if isinstance(value, dict) else {}
+
+
+def pick_int(raw, key, default=0):
+    """Return ``int(raw[key])``; on any conversion error, *default*.
+
+    This is the safe form of the old ``int(raw.get("count", 0))``,
+    which sat outside any ``try`` and crashed the whole run when
+    ``count`` was e.g. ``"abc"`` or ``None``.
+    """
+    try:
+        return int(raw.get(key, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def is_number(value):
+    """True for JSON numbers (int/float, not bool)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
