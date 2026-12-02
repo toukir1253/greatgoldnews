@@ -428,9 +428,40 @@
   ],
   "dat": {
     "seen": [
-      "EURUSD|2026-12-02 15:15:00+06:00|SELL"
+      "EURUSD|2026-12-02 15:15:00+06:00|SELL",
+      "EURUSD|2026-12-02 17:00:00+06:00|SELL"
     ],
     "open": [
+      {
+        "pair": "EURUSD",
+        "side": "SELL",
+        "pattern": "Bearish Engulfing",
+        "entry": 1.08578,
+        "sl": 1.08743,
+        "tp1": 1.08329,
+        "tp2": 1.08081,
+        "risk": 0.001656,
+        "lot": 0.06,
+        "spread": 0.0001,
+        "dir": -1,
+        "entry_bar": "2026-12-02 17:00:00+06:00",
+        "tp1_done": false,
+        "r_banked": 0.0
+      }
+    ],
+    "day_counts": {
+      "EURUSD|2026-12-02": 2
+    },
+    "stats": {
+      "EURUSD": {
+        "wins": 0,
+        "losses": 1,
+        "timeouts": 0,
+        "net_R": -1.099
+      }
+    },
+    "last_check": "2026-12-02T13:15:02.185315+00:00",
+    "history": [
       {
         "pair": "EURUSD",
         "side": "SELL",
@@ -445,15 +476,13 @@
         "dir": -1,
         "entry_bar": "2026-12-02 15:15:00+06:00",
         "tp1_done": false,
-        "r_banked": 0.0
+        "r_banked": 0.0,
+        "result": "LOSS",
+        "closed": "2026-12-02T17:30:00+06:00",
+        "exit": 1.08726,
+        "r_net": -1.099
       }
-    ],
-    "day_counts": {
-      "EURUSD|2026-12-02": 1
-    },
-    "stats": {},
-    "last_check": "2026-12-02T11:01:13.925616+00:00",
-    "history": []
+    ]
   },
   "summary": "2026-12-01",
   "pending_report": null,
