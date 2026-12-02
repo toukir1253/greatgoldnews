@@ -48,7 +48,7 @@ if [ -f sent_journal.jsonl ]; then git add sent_journal.jsonl; fi
 if git diff --cached --quiet; then
   echo "No state changes to save."
 else
-  git commit -m "update V2.3 signal state"
+  git commit -m "update V2.18 signal state"
   pushed=0
   for attempt in 1 2 3; do
     if git pull --rebase && git push; then pushed=1; break; fi
@@ -163,7 +163,7 @@ def test_fallback_recovers_next_run(tmp_path, monkeypatch):
     _run("git remote remove origin", cwd=runner1)
     log_file = tmp_path / "gh.log"
     env = _save_env(tmp_path, remote, log_file)
-    result = _run('bash scripts/save_state.sh "update V2.3 signal state" '
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
                   'sent_journal.jsonl state.json calendar_cache.json',
                   cwd=runner1, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
