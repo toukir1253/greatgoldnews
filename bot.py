@@ -1010,6 +1010,15 @@ def dat_signal_for_pair(pair):
     if any(t.get("pair") == pair for t in dat.get("open", [])):
         send(f"🔎 {bn} ({pair}): এই পেয়ারে ইতিমধ্যে একটি চলমান DAT সিগন্যাল আছে।")
         return
+    # V2.18 Phase 2: live-entry validation (same as the scheduled run).
+    # A blocked signal is NOT marked seen, so it can be reconsidered.
+    if dat_signals.DAT_LIVE_VALIDATION:
+        try:
+            sig = dat_signals.validate_dat_live_entry(pair, sig)
+        except RuntimeError as exc:
+            print(f"DAT manual {pair}: live validation blocked signal — {exc}")
+            send(f"⚠️ {bn} ({pair}): সিগন্যাল পাওয়া গেছে কিন্তু live দাম যাচাইয়ে বাতিল হয়েছে। কারণ: {exc}")
+            return
     send(dat_signals.format_dat_signal(sig, pair))
     dat.setdefault("seen", []).append(seen_key)
     dat["seen"] = dat["seen"][-100:]
