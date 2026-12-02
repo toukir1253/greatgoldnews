@@ -58,6 +58,7 @@ import requests
 import yfinance as yf
 
 import dat_signals  # DAT 7-pair signals (Part 1) — additional, gold logic untouched
+import state_io  # V2.18 Phase 4 item 1: shared atomic writes
 
 SYMBOL = "GC=F"  # Yahoo gold-futures proxy; not broker spot XAU/USD
 MAX_SIGNALS = 999  # V2.7: effectively unlimited — no daily signal limit (was 8 in V2.5)
@@ -155,7 +156,8 @@ def load_state():
 
 
 def save_state(state):
-    STATE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    # V2.18 Phase 4 item 1: atomic write + .bak + post-write validation.
+    state_io.atomic_write_json(STATE, state)
 
 
 def market_data(interval, period):
@@ -248,7 +250,8 @@ def high_impact_news_blackout(now):
             events = response.json()
             if not isinstance(events, list):
                 raise ValueError("Calendar response is not a list")
-            CALENDAR_CACHE.write_text(json.dumps({"fetched_at": now.isoformat(), "fetched_week": dat_signals._iso_week(now), "events": events}, ensure_ascii=False), encoding="utf-8")
+            # V2.18 Phase 4 item 1: atomic write (was direct write_text).
+            state_io.atomic_write_json(CALENDAR_CACHE, {"fetched_at": now.isoformat(), "fetched_week": dat_signals._iso_week(now), "events": events}, indent=None)
             break
         except Exception as exc:
             errors.append(f"{url}: {exc}")
