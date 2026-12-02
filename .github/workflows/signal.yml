@@ -43,6 +43,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -68,20 +69,42 @@ jobs:
           MANUAL_PAIR: ${{ inputs.manual_pair }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-      - name: Save signal state
+      - name: Validate state before save
+        id: validate
         if: always() && (steps.bot.outcome == 'success' || steps.bot.outcome == 'failure')
+        run: python3 scripts/validate_state.py state.json sent_journal.jsonl calendar_cache.json
+      - name: Save signal state
+        if: always() && (steps.bot.outcome == 'success' || steps.bot.outcome == 'failure') && steps.validate.outcome == 'success'
         run: |
           git config user.name "gold-bot"
           git config user.email "bot@users.noreply.github.com"
           git add state.json
           if [ -f calendar_cache.json ]; then git add calendar_cache.json; fi
           if [ -f sent_journal.jsonl ]; then git add sent_journal.jsonl; fi
-          git diff --cached --quiet || (git commit -m "update V2.3 signal state" && git pull --rebase && git push)
+          if git diff --cached --quiet; then
+            echo "No state changes to save."
+          else
+            git commit -m "update V2.3 signal state"
+            pushed=0
+            for attempt in 1 2 3; do
+              if git pull --rebase && git push; then pushed=1; break; fi
+              echo "Push attempt $attempt failed; retrying..."
+              sleep 10
+            done
+            if [ "$pushed" != "1" ]; then echo "ERROR: push failed after 3 attempts"; exit 1; fi
+            rm -rf /tmp/postpush && mkdir -p /tmp/postpush
+            git show HEAD:state.json > /tmp/postpush/state.json
+            if git show HEAD:sent_journal.jsonl > /tmp/postpush/sent_journal.jsonl 2>/dev/null; then :; fi
+            if git show HEAD:calendar_cache.json > /tmp/postpush/calendar_cache.json 2>/dev/null; then :; fi
+            python3 scripts/validate_state.py /tmp/postpush/state.json /tmp/postpush/sent_journal.jsonl /tmp/postpush/calendar_cache.json
+            test -z "$(git status --porcelain)"
+          fi
       - name: Telegram failure alert
         if: failure()
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          VALIDATION_FAILED: ${{ steps.validate.outcome == 'failure' }}
         run: |
           python - <<'PY'
           import os, requests
@@ -89,7 +112,10 @@ jobs:
           if token and chat:
               response = requests.post(
                   f"https://api.telegram.org/bot{token}/sendMessage",
-                  data={"chat_id": chat, "text": "⚠️ Gold Signal Bot V2.3 failed. GitHub Actions log দেখুন।"},
+                  text = ("⚠️ Gold Signal Bot state validation failed — কিছুই save হয়নি। GitHub Actions log দেখুন।"
+                          if os.getenv("VALIDATION_FAILED") == "true"
+                          else "⚠️ Gold Signal Bot V2.3 failed. GitHub Actions log দেখুন।")
+                  data={"chat_id": chat, "text": text},
                   timeout=20,
               )
               response.raise_for_status()
