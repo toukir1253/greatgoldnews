@@ -96,7 +96,7 @@ UTC = timezone.utc
 BD = timezone(timedelta(hours=6))
 
 
-def send(message):
+def send(message, parse_mode=None):
     if not TOKEN or not CHATS:
         raise RuntimeError("Missing TELEGRAM_TOKEN or TELEGRAM_CHAT_ID secret")
     # V2.11: manual reply goes only to the requester; auto runs broadcast.
@@ -104,9 +104,12 @@ def send(message):
     errors = []
     for chat_id in targets:
         try:
+            payload = {"chat_id": chat_id, "text": message, "disable_web_page_preview": True}
+            if parse_mode:
+                payload["parse_mode"] = parse_mode
             response = requests.post(
                 f"https://api.telegram.org/bot{TOKEN}/sendMessage",
-                data={"chat_id": chat_id, "text": message, "disable_web_page_preview": True},
+                data=payload,
                 timeout=25,
             )
             response.raise_for_status()
@@ -1173,51 +1176,11 @@ def news_command(pair=None):
     """V2.8 /news: latest 5 relevant gold/USD headlines on demand.
     Reads the feeds directly and does NOT mark anything seen, so the 10-min
     auto news (news.py) is not disturbed and headlines are not spammed.
-    V2.15: pair given (not XAUUSD) → that pair's headlines."""
-    if pair is not None and pair != "XAUUSD":
-        from news import get_pair_headlines
-        send(get_pair_headlines(pair))
-        return
-    from news import NEWS_FEEDS, fetch_feed, is_relevant, classify_impact, bd_time
-    items = []
-    for source, url in NEWS_FEEDS:
-        try:
-            items.extend(fetch_feed(source, url))
-        except Exception as exc:
-            print(f"News feed failed ({source}): {exc}")
-    if not items:
-        send("📰 GOLD / USD NEWS\nএই মুহূর্তে কোনো নিউজ ফিড থেকে খবর পাওয়া যায়নি।")
-        return
-    seen_links, picked = set(), []
-    # Gold/USD feed first (Fed/BLS feeds also carry admin headlines that pass
-    # the relevance filter); newest first within each feed.
-    ordered = sorted(
-        items,
-        key=lambda x: (x["source"] != "Gold / USD market news", -x["published"].timestamp()),
-    )
-    for item in ordered:
-        if not is_relevant(item["title"], item["description"]):
-            continue
-        link = (item["link"] or "").strip()
-        if link in seen_links:
-            continue
-        seen_links.add(link)
-        picked.append(item)
-        if len(picked) >= 5:
-            break
-    if not picked:
-        send("📰 GOLD / USD NEWS\nসাম্প্রতিক প্রাসঙ্গিক কোনো শিরোনাম পাওয়া যায়নি।")
-        return
-    lines = ["📰 GOLD / USD NEWS — সর্বশেষ ৫টি\n"]
-    for item in picked:
-        impact, marker = classify_impact(item["title"], item["description"])
-        lines.append(
-            f"{marker} {item['title']}\n"
-            f"🕒 {bd_time(item['published'])} | উৎস: {item['source']}\n"
-            f"🔗 {item['link']}\n"
-        )
-    lines.append("⚠️ শিরোনাম মানেই দামের দিক নয়; এটি BUY/SELL সিগন্যাল নয়।")
-    send("\n".join(lines))
+    V2.15: pair given (not XAUUSD) → that pair's headlines.
+    V2.17: one shared path — titles translated to Bengali, and the long
+    link is one short "মূল প্রতিবেদন" word (HTML)."""
+    from news import get_pair_headlines
+    send(get_pair_headlines(pair), parse_mode="HTML")
 
 
 def performance_command(pair=None):
