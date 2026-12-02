@@ -277,13 +277,13 @@ async function handleCallback(env, callback) {
   const allowedIds = String(env.OWNER_CHAT_ID || "").split(",").map(s => s.trim()).filter(Boolean);
   if (!chatId || !messageId || !msg || msg.chat.type !== "private" || !allowedIds.length || !allowedIds.includes(chatId)) {
     await telegramAnswerCallback(env, cqId);
-    return;
+    return true;
   }
 
   if (!m || !PICKER_COMMANDS.includes(m[1]) || (m[2] !== "ALL" && !PAIRS[m[2]])) {
     await telegramAnswerCallback(env, cqId, "❌ এই বাটনটা আর কাজ করছে না");
     await editOrSend(env, chatId, messageId, "❌ এই বাটনটা আর কাজ করছে না — কমান্ডটা আবার লিখো (যেমন /price)।");
-    return;
+    return true;
   }
   const command = m[1];
   const pairArg = m[2];
@@ -294,17 +294,17 @@ async function handleCallback(env, callback) {
     if (pair === "ALL") {
       const text = await buildAllPricesText();
       await editOrSend(env, chatId, messageId, text);
-      return;
+      return true;
     }
     const res = await buildPriceText(pair);
     if (res.dispatch) {
       await editOrSend(env, chatId, messageId, `⏳ ${PAIRS[pair].bn} দাম চেক করছি, একটু অপেক্ষা করো…`);
       const ok = await dispatchToGitHub(env, chatId, "price", pair, { quiet: true });
       if (!ok) await editOrSend(env, chatId, messageId, DISPATCH_FAILED_TEXT);
-      return;
+      return ok;
     }
     await editOrSend(env, chatId, messageId, res.text);
-    return;
+    return true;
   }
 
   // signal / news / performance / calendar / forecast / analysis: dispatch
@@ -316,6 +316,91 @@ async function handleCallback(env, callback) {
   await editOrSend(env, chatId, messageId, `⏳ ${pairName} ${COMMAND_LABELS[command]} চেক করছি, একটু অপেক্ষা করো…`);
   const ok = await dispatchToGitHub(env, chatId, command, pair === "ALL" ? "" : pair, { quiet: true });
   if (!ok) await editOrSend(env, chatId, messageId, DISPATCH_FAILED_TEXT);
+  return ok;
+}
+
+// Phase 5 item 6: atomic deduplication via a Durable Object.
+//
+// Why a Durable Object and NOT Cloudflare KV get-then-put: KV is
+// distributed and eventually consistent, so two concurrent get-then-put
+// sequences can both read "absent" and both process the same update.
+// A Durable Object runs one request at a time (input-gate serialization)
+// with strongly consistent storage, so the check-then-put in fetch()
+// below cannot interleave: the first claim wins, the second sees the
+// key. That is the atomicity the dedup needs. One object
+// (idFromName("dedup")) holds every key. Free tier: SQLite-backed DOs
+// are included in Workers Free (100k requests/day); this bot sees a
+// few dozen updates a day. D1 was considered as the alternative (a
+// single INSERT is atomic there too) but the DO's single-writer
+// serialization is the more direct guarantee and it lives in this
+// same script, so it deploys in one step.
+//
+// Dedup keys: "update:<update_id>" for messages, "callback:<id>" for
+// button taps. Entries older than 24h are dropped on each claim, so a
+// (very late) retry after a day is processed again — Telegram retries
+// happen within minutes, never after a day.
+//
+// Fail-closed: any storage error (or a claim timeout) means the update
+// is NOT processed at all (HTTP 500, so Telegram retries later).
+// A claim is released again only when processing definitively failed
+// (GitHub dispatch failed / exception), so a Telegram retry can run it;
+// a claim that succeeded and was processed is never released.
+export class Dedup {
+  constructor(ctx) {
+    this.ctx = ctx;
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    const key = await request.text();
+    if (url.pathname === "/release") {
+      await this.ctx.storage.delete(key);
+      return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
+    }
+    const now = Date.now();
+    const cutoff = now - 24 * 60 * 60 * 1000;
+    const seen = await this.ctx.storage.get(key);
+    // An entry older than 24h counts as absent (a very late retry may
+    // run again); anything younger is a duplicate.
+    if (seen !== undefined && seen >= cutoff) {
+      return new Response(JSON.stringify({ fresh: false }), { headers: { "content-type": "application/json" } });
+    }
+    await this.ctx.storage.put(key, now);
+    for (const [k, v] of await this.ctx.storage.list()) {
+      if (typeof v === "number" && v < cutoff) await this.ctx.storage.delete(k);
+    }
+    return new Response(JSON.stringify({ fresh: true }), { headers: { "content-type": "application/json" } });
+  }
+}
+
+const DEDUP_TIMEOUT_MS = 5000;
+
+async function dedupCall(env, path, key) {
+  const stub = env.DEDUP.get(env.DEDUP.idFromName("dedup"));
+  const call = stub.fetch(new Request(`https://dedup${path}`, { method: "POST", body: key }));
+  const res = await Promise.race([
+    call,
+    new Promise((_, reject) => setTimeout(() => reject(new Error("dedup timeout")), DEDUP_TIMEOUT_MS)),
+  ]);
+  if (!res.ok) throw new Error(`dedup ${path} failed: ${res.status}`);
+  return res.json();
+}
+
+// True when this update is seen for the first time. Throws on any
+// storage error — the caller must fail closed (HTTP 500, no processing).
+async function claimUpdate(env, key) {
+  const data = await dedupCall(env, "/claim", key);
+  return data.fresh === true;
+}
+
+// Best-effort: frees a claim after processing definitively failed, so
+// a Telegram retry can run the update. Never throws.
+async function releaseUpdate(env, key) {
+  try {
+    await dedupCall(env, "/release", key);
+  } catch (e) {
+    console.log("dedup release failed:", e);
+  }
 }
 
 export default {
@@ -336,80 +421,115 @@ export default {
       return new Response("Bad Request", { status: 400 });
     }
 
-    // V2.16: inline-keyboard button taps arrive as callback_query.
-    if (update.callback_query) {
-      await handleCallback(env, update.callback_query);
-      return new Response("OK", { status: 200 });
-    }
-
-    const message = update.message;
-    if (!message || !message.chat || !message.from) {
-      return new Response("OK", { status: 200 });
-    }
-
-    const chatId = String(message.chat.id);
-    // V2.10: multi-user — OWNER_CHAT_ID is a comma-separated list of allowed chat IDs.
+    // Phase 5 item 6: atomic dedup. The dedup key and the chat allowlist
+    // are worked out BEFORE any processing, so a duplicate or a
+    // disallowed update never reaches the command code. Malformed or
+    // disallowed updates are dropped exactly as before (200, nothing
+    // processed, nothing claimed).
+    const isCallback = !!update.callback_query;
+    const dedupKey = isCallback
+      ? (update.callback_query.id ? `callback:${update.callback_query.id}` : null)
+      : (update.update_id !== undefined && update.update_id !== null ? `update:${update.update_id}` : null);
+    if (!dedupKey) return new Response("Bad Request", { status: 400 });
+    const updChat = isCallback
+      ? (update.callback_query.message ? update.callback_query.message.chat : null)
+      : (update.message ? update.message.chat : null);
+    const updFrom = isCallback ? true : !!(update.message && update.message.from);
     const allowedIds = String(env.OWNER_CHAT_ID || "").split(",").map(s => s.trim()).filter(Boolean);
-    if (message.chat.type !== "private" || !allowedIds.length || !allowedIds.includes(chatId)) {
+    if (!updChat || !updFrom || updChat.type !== "private" || !allowedIds.length || !allowedIds.includes(String(updChat.id))) {
       return new Response("OK", { status: 200 });
     }
 
-    const text = String(message.text || "").trim();
-    if (/^\/start(?:@\w+)?(?:\s|$)/i.test(text)) {
-      await telegramSend(env, chatId, "GreatNews Bot চালু আছে। কমান্ড: /signal, /price, /news, /performance, /calendar, /forecast, /analysis");
-      return new Response("OK", { status: 200 });
+    let fresh;
+    try {
+      fresh = await claimUpdate(env, dedupKey);
+    } catch (e) {
+      console.log("Dedup unavailable, failing closed:", e);
+      return new Response("Dedup unavailable", { status: 500 });
     }
+    if (!fresh) return new Response("OK", { status: 200 });
 
-    // V2.12: accept the old misspelled menu entries as aliases — /fourcust
-    // means forecast and /analyses means analysis (the BotFather menu had
-    // these spellings). They are normalized to the correct command below.
-    const commandMatch = text.match(/^\/(signal|price|news|performance|calendar|forecast|fourcust|analysis|analyses)(?:@\w+)?(?:\s|$)/i);
-    if (!commandMatch) {
-      if (text.startsWith("/")) await telegramSend(env, chatId, "কমান্ড: /signal, /price, /news, /performance, /calendar, /forecast, /analysis");
-      return new Response("OK", { status: 200 });
-    }
-    let command = commandMatch[1].toLowerCase();
-    if (command === "fourcust") command = "forecast";
-    if (command === "analyses") command = "analysis";
-
-    // Optional pair argument: the first word after the command, e.g. BTCUSD
-    // in "/price BTCUSD". Unknown pair = Bengali reply listing the valid
-    // pairs; nothing is dispatched.
-    // V2.16: no pair = show the inline-keyboard pair picker (7 pairs +
-    // সবগুলো) instead of defaulting to gold.
-    const parts = text.split(/\s+/);
-    const pairArg = parts.length > 1 ? parts[1] : null;
-    let pair = "XAUUSD";
-    let pairGiven = false;
-    if (pairArg) {
-      const normalized = normalizePair(pairArg);
-      if (!normalized) {
-        await telegramSend(env, chatId, `❌ অজানা পেয়ার: ${pairArg}\n${validPairsText()}\nউদাহরণ: /price BTCUSD`);
+    // From here the update is claimed. A processing failure releases the
+    // claim so a Telegram retry can run it; a success keeps it.
+    try {
+      // V2.16: inline-keyboard button taps arrive as callback_query.
+      if (update.callback_query) {
+        const ok = await handleCallback(env, update.callback_query);
+        if (!ok) {
+          await releaseUpdate(env, dedupKey);
+          return new Response("GitHub dispatch failed", { status: 502 });
+        }
         return new Response("OK", { status: 200 });
       }
-      pair = normalized;
-      pairGiven = true;
-    }
-    if (!pairGiven) {
-      await telegramSendKeyboard(env, chatId, `📋 ${COMMAND_LABELS[command]} — কোন পেয়ার দেখতে চাও?`, pairKeyboard(command));
-      return new Response("OK", { status: 200 });
-    }
 
-    if (command === "price") {
-      // V2.14: answer /price directly here — live spot XAU/USD from
-      // gold-api.com + GC=F futures from the Yahoo chart API. No GitHub
-      // dispatch, so the reply arrives in seconds instead of 1-3 minutes.
-      // V2.15: same fast pattern for silver (XAG + SI=F) and Yahoo chart
-      // data for the other 5 pairs. If the fast fetch fails for a non-gold
-      // pair, fall back to the GitHub dispatch path instead of failing.
-      // V2.16: same text as before, built by buildPriceText.
-      try {
-        const res = await buildPriceText(pair);
-        if (res.dispatch) {
-          const ok = await dispatchToGitHub(env, chatId, "price", pair);
-          return new Response(ok ? "OK" : "GitHub dispatch failed", { status: ok ? 200 : 502 });
+      const message = update.message;
+      if (!message || !message.chat || !message.from) {
+        return new Response("OK", { status: 200 });
+      }
+
+      const chatId = String(message.chat.id);
+      // V2.10: multi-user — OWNER_CHAT_ID is a comma-separated list of allowed chat IDs.
+      if (message.chat.type !== "private" || !allowedIds.length || !allowedIds.includes(chatId)) {
+        return new Response("OK", { status: 200 });
+      }
+
+      const text = String(message.text || "").trim();
+      if (/^\/start(?:@\w+)?(?:\s|$)/i.test(text)) {
+        await telegramSend(env, chatId, "GreatNews Bot চালু আছে। কমান্ড: /signal, /price, /news, /performance, /calendar, /forecast, /analysis");
+        return new Response("OK", { status: 200 });
+      }
+
+      // V2.12: accept the old misspelled menu entries as aliases — /fourcust
+      // means forecast and /analyses means analysis (the BotFather menu had
+      // these spellings). They are normalized to the correct command below.
+      const commandMatch = text.match(/^\/(signal|price|news|performance|calendar|forecast|fourcust|analysis|analyses)(?:@\w+)?(?:\s|$)/i);
+      if (!commandMatch) {
+        if (text.startsWith("/")) await telegramSend(env, chatId, "কমান্ড: /signal, /price, /news, /performance, /calendar, /forecast, /analysis");
+        return new Response("OK", { status: 200 });
+      }
+      let command = commandMatch[1].toLowerCase();
+      if (command === "fourcust") command = "forecast";
+      if (command === "analyses") command = "analysis";
+
+      // Optional pair argument: the first word after the command, e.g. BTCUSD
+      // in "/price BTCUSD". Unknown pair = Bengali reply listing the valid
+      // pairs; nothing is dispatched.
+      // V2.16: no pair = show the inline-keyboard pair picker (7 pairs +
+      // সবগুলো) instead of defaulting to gold.
+      const parts = text.split(/\s+/);
+      const pairArg = parts.length > 1 ? parts[1] : null;
+      let pair = "XAUUSD";
+      let pairGiven = false;
+      if (pairArg) {
+        const normalized = normalizePair(pairArg);
+        if (!normalized) {
+          await telegramSend(env, chatId, `❌ অজানা পেয়ার: ${pairArg}\n${validPairsText()}\nউদাহরণ: /price BTCUSD`);
+          return new Response("OK", { status: 200 });
         }
-        await telegramSend(env, chatId, res.text);
+        pair = normalized;
+        pairGiven = true;
+      }
+      if (!pairGiven) {
+        await telegramSendKeyboard(env, chatId, `📋 ${COMMAND_LABELS[command]} — কোন পেয়ার দেখতে চাও?`, pairKeyboard(command));
+        return new Response("OK", { status: 200 });
+      }
+
+      if (command === "price") {
+        // V2.14: answer /price directly here — live spot XAU/USD from
+        // gold-api.com + GC=F futures from the Yahoo chart API. No GitHub
+        // dispatch, so the reply arrives in seconds instead of 1-3 minutes.
+        // V2.15: same fast pattern for silver (XAG + SI=F) and Yahoo chart
+        // data for the other 5 pairs. If the fast fetch fails for a non-gold
+        // pair, fall back to the GitHub dispatch path instead of failing.
+        // V2.16: same text as before, built by buildPriceText.
+        try {
+          const res = await buildPriceText(pair);
+          if (res.dispatch) {
+            const ok = await dispatchToGitHub(env, chatId, "price", pair);
+            if (!ok) await releaseUpdate(env, dedupKey);
+            return new Response(ok ? "OK" : "GitHub dispatch failed", { status: ok ? 200 : 502 });
+          }
+          await telegramSend(env, chatId, res.text);
       } catch (e) {
         console.log("Direct /price failed:", e);
         if (pair === "XAUUSD") {
@@ -417,6 +537,7 @@ export default {
         } else {
           // Non-gold pair: fall back to the GitHub dispatch path.
           const ok = await dispatchToGitHub(env, chatId, "price", pair);
+          if (!ok) await releaseUpdate(env, dedupKey);
           return new Response(ok ? "OK" : "GitHub dispatch failed", { status: ok ? 200 : 502 });
         }
       }
@@ -424,7 +545,14 @@ export default {
     }
 
     const ok = await dispatchToGitHub(env, chatId, command, pairGiven ? pair : "");
-    if (!ok) return new Response("GitHub dispatch failed", { status: 502 });
+    if (!ok) {
+      await releaseUpdate(env, dedupKey);
+      return new Response("GitHub dispatch failed", { status: 502 });
+    }
     return new Response("OK", { status: 200 });
+    } catch (e) {
+      await releaseUpdate(env, dedupKey);
+      throw e;
+    }
   }
 };
