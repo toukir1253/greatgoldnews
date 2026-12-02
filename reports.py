@@ -291,11 +291,14 @@ def _dat_backtest_line(pair):
                 f"{rec.get('total_net_R', '?')}R, উইন রেট {rec.get('win_rate_pct', '?')}%।")
     if pair == "EURUSD":
         return "DAT ব্যাকটেস্ট: EURUSD কখনো ব্যাকটেস্ট করা হয়নি — এর কোনো পারফরম্যান্স তথ্য নেই।"
+    # V2.18 Phase 1 close-out: no hardcoded fallback numbers. If the
+    # data is missing, say so — never show a stale old result.
     overall = data.get("overall") or {}
-    if overall:
-        return (f"DAT ব্যাকটেস্ট (সব পেয়ার মিলিয়ে): {overall.get('total_trades', 240)} ট্রেড, "
-                f"{overall.get('total_net_R', 0.06)}R — প্রায় ব্রেক-ইভেন।")
-    return "DAT ব্যাকটেস্ট (সব পেয়ার মিলিয়ে): ২৪০ ট্রেড, +০.০৬R — প্রায় ব্রেক-ইভেন।"
+    if (overall.get("total_trades") is not None
+            and overall.get("total_net_R") is not None):
+        return (f"DAT ব্যাকটেস্ট (সব পেয়ার মিলিয়ে): {overall.get('total_trades')} ট্রেড, "
+                f"{overall.get('total_net_R')}R।")
+    return "DAT ব্যাকটেস্ট (সব পেয়ার মিলিয়ে): তথ্য উপলব্ধ নয়।"
 
 
 def _dat_text_fallback(command, rec, pair, compact=False):
