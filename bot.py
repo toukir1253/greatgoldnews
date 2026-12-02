@@ -122,6 +122,122 @@ def send(message, parse_mode=None):
         raise RuntimeError("Telegram send failed for all chats: " + "; ".join(errors))
 
 
+# ---------------------------------------------------------------------------
+# Telegram restore alert (V2.18 Phase 4 item 4)
+# ---------------------------------------------------------------------------
+
+# In-memory record of restore alerts for this run. The record shape is
+# deliberately the same as the future Sent Journal (item 2) record, so
+# item 2 can persist these records verbatim when it lands. No file is
+# written here — item 2 is NOT started by this code.
+RESTORE_ALERT_RECORDS = []
+_restore_alerts_sent = set()
+
+
+def _restore_alert_record(*, file, source, before, after, result, error=None):
+    return {
+        "type": "restore_alert",
+        "dedup_key": f"{file}:{source}",
+        "time": datetime.now(UTC).isoformat(),
+        "file": file,
+        "source": source,  # "bak" | "git" | "failed"
+        "open_before": before,
+        "open_after": after,
+        "result": result,  # "sent" | "failed" | "skipped-dedup"
+        "error": error,
+    }
+
+
+def _count_str(value):
+    return f"{value}টি" if isinstance(value, int) else str(value)
+
+
+def _open_trade_lines(state):
+    """Short lines for the open trades in a loaded state."""
+    lines = []
+    for trade in (state.get("dat", {}) or {}).get("open", []) or []:
+        if isinstance(trade, dict):
+            lines.append(f"{trade.get('pair')} {trade.get('side')} {trade.get('entry')}")
+    for trade in state.get("open", []) or []:
+        if isinstance(trade, dict):
+            lines.append(f"Gold {trade.get('side')} {trade.get('entry')}")
+    return lines
+
+
+def build_restore_alert_message(*, file, source, before, after, state=None):
+    """Bengali restore-alert text.
+
+    *before*/*after* are dicts of counts (int, or a string such as
+    "অজানা" when the damaged file could not be read at all). *before*
+    counts come from the recovered raw data, *after* from the validated
+    loaded state — so a trade dropped by validation shows up here.
+    """
+    when = datetime.now(BD).strftime("%d %b %Y, %I:%M %p")
+    if source == "bak":
+        how = f"{file}.bak থেকে ফেরানো হয়েছে"
+    elif source == "git":
+        how = "git HEAD-এর সর্বশেষ ভালো state থেকে ফেরানো হয়েছে"
+    else:  # "failed"
+        how = "কোনো ব্যাকআপ থেকে ফেরানো যায়নি — run থামছে"
+    lines = ["⚠️ স্টেট রিস্টোর অ্যালার্ট",
+             f"ফাইল: {file}",
+             "সমস্যা: ফাইলটি পড়া যায়নি (ভাঙা / অসম্পূর্ণ JSON)",
+             f"Recovery: {how}"]
+    for key in before:
+        lines.append(f"{key}: আগে {_count_str(before.get(key))} → পরে {_count_str(after.get(key))}")
+    dropped = [k for k in before
+               if isinstance(before.get(k), int) and isinstance(after.get(k), int)
+               and after[k] < before[k]]
+    if dropped:
+        lines.append("⚠️ সতর্কতা: যাচাইয়ে কিছু আইটেম বাদ পড়েছে — উপরের সংখ্যা যাচাই করো।")
+    if state is not None:
+        trades = _open_trade_lines(state)
+        lines.append("পরে খোলা ট্রেড: " + (", ".join(trades) if trades else "নেই"))
+        dat = state.get("dat", {}) or {}
+        lines.append(f"DAT history: {len(dat.get('history', []) or [])}টি")
+        stat_bits = [f"{p}: {v.get('wins', 0)} জয় / {v.get('losses', 0)} হার / {v.get('net_R', 0)}R"
+                     for p, v in (dat.get("stats", {}) or {}).items()
+                     if isinstance(v, dict)]
+        if stat_bits:
+            lines.append("Stats: " + "; ".join(stat_bits))
+    if source == "failed":
+        lines.append("নিজে যাচাই করো — state ফাইল / .bak / git history দেখো। "
+                     "state ঠিক না হওয়া পর্যন্ত বট কোনো সিগন্যাল পাঠাবে না।")
+    lines.append(f"সময়: {when} (বাংলাদেশ)")
+    return "\n".join(lines)
+
+
+def send_restore_alert(*, file, source, before, after, state=None):
+    """Send one restore alert, deduped per run; never raises.
+
+    Returns the journal-shaped record dict, or None when this exact
+    alert was already sent this run. A Telegram failure is recorded
+    (result "failed") and swallowed — the bot run must never stop
+    because the alert could not be sent.
+    """
+    key = f"{file}:{source}"
+    record = _restore_alert_record(file=file, source=source, before=before,
+                                   after=after, result="sent")
+    if key in _restore_alerts_sent:
+        record["result"] = "skipped-dedup"
+        RESTORE_ALERT_RECORDS.append(record)
+        print(f"NOTE: restore alert already sent this run, skipping: {key}")
+        return None
+    _restore_alerts_sent.add(key)
+    message = build_restore_alert_message(file=file, source=source,
+                                          before=before, after=after,
+                                          state=state)
+    try:
+        send(message)
+    except Exception as exc:
+        record["result"] = "failed"
+        record["error"] = str(exc)
+        print(f"WARNING: restore alert could not be sent ({file}, {source}): {exc}")
+    RESTORE_ALERT_RECORDS.append(record)
+    print("[restore-alert-record] " + json.dumps(record, ensure_ascii=False))
+    return record
+
+
 def _valid_open_trade(trade):
     """An open DAT trade needs these fields with these types to be
     monitored safely; anything else is corrupt data, not a trade."""
@@ -152,9 +268,13 @@ def load_state():
     try:
         raw, source = state_io.load_json_recovered(STATE)
     except RuntimeError as exc:
-        # Total recovery failure: warn loudly and STOP. A Telegram
-        # restore alert for this case is Phase 4 item 4 (not yet built).
+        # Total recovery failure: warn loudly, try to alert, then STOP.
+        # (Phase 4 item 4: the alert is best-effort — its failure must
+        # not mask the original error, so send_restore_alert never raises.)
         print(f"WARNING: load_state failed, refusing empty state: {exc}")
+        send_restore_alert(file=STATE.name, source="failed",
+                           before={"DAT খোলা ট্রেড": "অজানা"},
+                           after={"DAT খোলা ট্রেড": "ফেরানো যায়নি"})
         raise
     if source == "bak":
         print("WARNING: state.json was unreadable; recovered from state.json.bak.")
@@ -266,6 +386,21 @@ def load_state():
             state[key] = value
     if bad:
         print(f"WARNING: load_state reset invalid keys to defaults: {', '.join(sorted(set(bad)))}")
+    if source in ("bak", "git"):
+        # Recovery happened: alert once per run (item 4). "Before" counts
+        # come from the recovered raw data, "after" from the validated
+        # state, so a trade dropped by validation shows up in the alert.
+        def _counts(data):
+            dat = data.get("dat", {}) if isinstance(data.get("dat"), dict) else {}
+            return {
+                "DAT খোলা ট্রেড": len(dat.get("open", []))
+                if isinstance(dat.get("open"), list) else 0,
+                "Gold খোলা ট্রেড": len(data.get("open", []))
+                if isinstance(data.get("open"), list) else 0,
+            }
+        send_restore_alert(file=STATE.name, source=source,
+                           before=_counts(raw), after=_counts(state),
+                           state=state)
     return state
 
 
