@@ -81,6 +81,16 @@ PAIR_ALIASES = {"GOLD": "XAUUSD", "SILVER": "XAGUSD", "USOIL": "WTI", "OIL": "WT
 VALID_PAIRS = tuple(PAIR_KEYWORDS)
 PAIR_BN = {"XAUUSD": "সোনা", "XAGUSD": "সিলভার", "WTI": "তেল", "BTCUSD": "বিটকয়েন",
            "GBPUSD": "পাউন্ড", "USDJPY": "ইয়েন", "EURUSD": "ইউরো"}
+IMPACT_BN = {"High": "উচ্চ", "Medium": "মাঝারি", "Low": "কম"}
+
+
+def short_link(url):
+    """Long news URL as one short clickable Bengali word (HTML anchor).
+
+    The message must be sent with parse_mode="HTML" for this to render.
+    """
+    safe = html.escape((url or "").strip(), quote=True)
+    return f'<a href="{safe}">মূল প্রতিবেদন</a>'
 
 
 def normalize_pair(pair):
@@ -132,9 +142,9 @@ def get_pair_headlines(pair=None, limit=5):
         except Exception as exc:
             print(f"News feed failed ({source}): {exc}")
     bn = PAIR_BN.get(canon, "সোনা") if canon else "সোনা"
-    label = f"{bn} ({canon})" if canon else "GOLD / USD"
+    label = f"{bn} ({canon})" if canon else "সোনা / ডলার"
     if not items:
-        return f"📰 {label} NEWS\nএই মুহূর্তে কোনো নিউজ ফিড থেকে খবর পাওয়া যায়নি।"
+        return f"📰 {label} নিউজ\nএই মুহূর্তে কোনো নিউজ ফিড থেকে খবর পাওয়া যায়নি।"
     seen_links, picked = set(), []
     ordered = sorted(items, key=lambda x: -x["published"].timestamp())
     for item in ordered:
@@ -148,14 +158,15 @@ def get_pair_headlines(pair=None, limit=5):
         if len(picked) >= limit:
             break
     if not picked:
-        return f"📰 {label} NEWS\nসাম্প্রতিক প্রাসঙ্গিক কোনো শিরোনাম পাওয়া যায়নি।"
-    lines = [f"📰 {label} NEWS — সর্বশেষ {len(picked)}টি\n"]
+        return f"📰 {label} নিউজ\nসাম্প্রতিক প্রাসঙ্গিক কোনো শিরোনাম পাওয়া যায়নি।"
+    lines = [f"📰 {label} নিউজ — সর্বশেষ {len(picked)}টি\n"]
     for item in picked:
         impact, marker = classify_impact(item["title"], item["description"])
+        bn_title = translate_to_bengali(item["title"])
         lines.append(
-            f"{marker} {item['title']}\n"
-            f"🕒 {bd_time(item['published'])} | উৎস: {item['source']}\n"
-            f"🔗 {item['link']}\n"
+            f"{marker} {html.escape(bn_title)}\n"
+            f"🕒 {bd_time(item['published'])} | উৎস: {html.escape(item['source'])}\n"
+            f"🔗 {short_link(item['link'])}\n"
         )
     lines.append("⚠️ শিরোনাম মানেই দামের দিক নয়; এটি BUY/SELL সিগন্যাল নয়।")
     return "\n".join(lines)
@@ -266,24 +277,29 @@ def get_calendar_alerts(state, now):
 
 
 def translate_to_bengali(text):
-    """Translate a short source title/snippet; fall back safely to original text."""
+    """Translate a short source title/snippet; fall back safely to original text.
+
+    The free Google endpoint sometimes refuses a request from a cloud IP,
+    so retry once before falling back to the English original.
+    """
     text = re.sub(r"\s+", " ", (text or "").strip())
     if not text:
         return ""
-    try:
-        response = requests.get(
-            "https://translate.googleapis.com/translate_a/single",
-            params={"client": "gtx", "sl": "auto", "tl": "bn", "dt": "t", "q": text[:1100]},
-            timeout=12,
-            headers=REQUEST_HEADERS,
-        )
-        response.raise_for_status()
-        parts = response.json()[0]
-        translated = "".join(part[0] for part in parts if part and part[0])
-        return translated.strip() or text
-    except Exception as exc:
-        print("Bengali translation unavailable:", exc)
-        return text
+    for attempt in range(2):
+        try:
+            response = requests.get(
+                "https://translate.googleapis.com/translate_a/single",
+                params={"client": "gtx", "sl": "auto", "tl": "bn", "dt": "t", "q": text[:1100]},
+                timeout=12,
+                headers=REQUEST_HEADERS,
+            )
+            response.raise_for_status()
+            parts = response.json()[0]
+            translated = "".join(part[0] for part in parts if part and part[0])
+            return translated.strip() or text
+        except Exception as exc:
+            print(f"Bengali translation unavailable (attempt {attempt + 1}/2):", exc)
+    return text
 
 
 def clean_html(value):
@@ -476,17 +492,15 @@ def get_headline_alerts(state, now, pair=None):
             "প্রকাশিত শিরোনাম অনুযায়ী: " + bn_title
         )
         message = (
-            f"{marker} {impact.upper()} IMPACT — GOLD / USD NEWS\n"
-            f"📰 {bn_title}\n\n"
-            f"📝 বাংলা সারাংশ:\n{bn_summary}\n\n"
+            f"{marker} {IMPACT_BN.get(impact, impact)} প্রভাব — সোনা / ডলার নিউজ\n"
+            f"📰 {html.escape(bn_title)}\n\n"
+            f"📝 বাংলা সারাংশ:\n{html.escape(bn_summary)}\n\n"
             f"📊 USD / XAUUSD প্রভাব:\n{market_context(title, description)}\n\n"
             f"🕒 {bd_time(item['published'])} (বাংলাদেশ)\n"
-            f"источник: {item['source']}\n"
-            f"🔗 মূল প্রতিবেদন: {item['link']}\n\n"
-            "⚠️ Impact মানে সম্ভাব্য বাজার-গুরুত্ব; এটি BUY/SELL সিগন্যাল নয়।"
+            f"উৎস: {html.escape(item['source'])}\n"
+            f"🔗 {short_link(item['link'])}\n\n"
+            "⚠️ প্রভাব মানে সম্ভাব্য বাজার-গুরুত্ব; এটি BUY/SELL সিগন্যাল নয়।"
         )
-        # Replace the Russian source label with a Bengali label.
-        message = message.replace("источник:", "উৎস:")
         alerts.append(message)
     return alerts
 
@@ -545,7 +559,7 @@ def main():
     now = datetime.now(UTC)
     state = load_state()
     messages = get_calendar_alerts(state, now)
-    messages.extend(get_headline_alerts(state, now))
+    headline_alerts = get_headline_alerts(state, now)
     bd_now = now.astimezone(BD)
     today = bd_now.strftime("%Y-%m-%d")
     week_key = bd_now.strftime("%G-W%V")
@@ -587,7 +601,7 @@ def main():
         except ValueError:
             status_due = True
 
-    if messages or status_due:
+    if messages or headline_alerts or status_due:
         try:
             messages.append(market_status())
             state["last_status"] = now.isoformat()
@@ -597,7 +611,11 @@ def main():
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     if messages:
         send("\n\n".join(messages))
-    print("\n\n".join(messages) if messages else "Nothing new to send.")
+    if headline_alerts:
+        # Headline alerts carry an HTML link (one short "মূল প্রতিবেদন" word).
+        send("\n\n".join(headline_alerts), parse_mode="HTML")
+    all_messages = messages + headline_alerts
+    print("\n\n".join(all_messages) if all_messages else "Nothing new to send.")
 
 
 if __name__ == "__main__":
