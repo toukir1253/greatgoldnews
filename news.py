@@ -19,7 +19,7 @@ import requests
 import yfinance as yf
 
 import state_io  # V2.18 Phase 4 item 1: shared atomic writes
-from bot import SYMBOL, send, send_restore_alert
+from bot import SYMBOL, send, send_journaled, send_restore_alert
 from reports import calendar_report, chart_report, weekly_report
 
 # Existing calendar / automation settings
@@ -596,6 +596,12 @@ def market_status():
     )
 
 
+def news_batch_key(headline_alerts):
+    """Stable dedup key for one headline-alert batch (Phase 4 item 2)."""
+    return "news:" + hashlib.sha256(
+        "\n".join(headline_alerts).encode("utf-8")).hexdigest()[:16]
+
+
 def main():
     now = datetime.now(UTC)
     state = load_state()
@@ -656,7 +662,10 @@ def main():
         send("\n\n".join(messages))
     if headline_alerts:
         # Headline alerts carry an HTML link (one short "মূল প্রতিবেদন" word).
-        send("\n\n".join(headline_alerts), parse_mode="HTML")
+        # V2.18 Phase 4 item 2: journaled — same batch is never sent
+        # twice. Ordering (save-then-send) is item 5, unchanged here.
+        send_journaled("news", news_batch_key(headline_alerts),
+                       "\n\n".join(headline_alerts), parse_mode="HTML")
     all_messages = messages + headline_alerts
     print("\n\n".join(all_messages) if all_messages else "Nothing new to send.")
 
