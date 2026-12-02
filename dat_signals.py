@@ -13,11 +13,15 @@ live_check.py (tested live 2026-12-02); this module is self-contained so
 GitHub Actions can run it without anything outside the repo. Only
 yfinance / pandas / numpy / requests + stdlib are used.
 
-HONESTY: the DAT strategy backtested BREAK-EVEN — 240 trades, +0.06R,
-42.1% win rate (2026-09-10..2026-12-02, M15). WTI +6.90R, BTC +6.73R,
-silver +0.25R, gold -2.06R, GBPUSD -3.85R, USDJPY -7.91R; EURUSD was
-never backtested. DAT signals are NOT proven profitable — every signal
-message says so, and demo-first is the rule.
+HONESTY (V2.18 Phase 1): the causal backtest (confirmation-based H4
+trend + causal zones, frozen Yahoo fixture 2026-12-02) is NEGATIVE —
+238 trades, -16.41R, 40.3% win rate (2026-09-10..2026-12-02, M15).
+WTI +1.45R, BTC +7.21R, silver +1.57R, gold -10.55R, GBPUSD -1.85R,
+USDJPY -14.23R; EURUSD was never backtested. The old +0.06R number
+came from a backtest with H4 lookahead bias and is no longer quoted.
+DAT signals are NOT proven profitable — every signal message says so,
+and demo-first is the rule. No real money until a new out-of-sample
+test passes.
 """
 import json
 import math
@@ -121,8 +125,26 @@ def pivots(high, low, n=PIVOT_N):
     return ph, pl
 
 
+def confirmed_zone_mask(pos, entry_i):
+    """Boolean mask over zone-pivot positions: a swing pivot at M15
+    position p is confirmed only when bar p + PIVOT_N closes (PIVOT_N=5,
+    i.e. 75 minutes later), so at entry bar entry_i — decision made on
+    bar entry_i - 1 — it is usable only if p + PIVOT_N <= entry_i - 1
+    (p <= entry_i - 6). Shared by the live check and the backtest:
+    one implementation, no copies (V2.18 Phase 1)."""
+    return pos + PIVOT_N <= entry_i - 1
+
+
 def h4_trend_series(df15):
-    """Trend state per H4 bar: +1 up, -1 down, 0 sideways/unknown."""
+    """Trend state per H4 bar: +1 up, -1 down, 0 sideways/unknown.
+
+    CAUSAL (V2.18 Phase 1): a swing pivot at H4 position p is only
+    confirmed when bar p+3 closes (pivots() needs 3 bars each side),
+    so it enters the last-two pivot lists at loop bar p+3 — never
+    earlier. Trend at bar i therefore uses only pivots confirmed by
+    bar i; no future data leaks in. (The old version added the pivot
+    at its own bar p — the lookahead bias the audit confirmed.)
+    """
     h4 = df15.resample("4h").agg(
         {"Open": "first", "High": "max", "Low": "min", "Close": "last"}).dropna()
     ph, pl = pivots(h4["High"], h4["Low"], n=3)
@@ -131,10 +153,11 @@ def h4_trend_series(df15):
     trend = np.zeros(len(h4), dtype=int)
     last_ph, last_pl = [], []
     for i in range(len(h4)):
-        if i in ph_d:
-            last_ph.append(ph_d[i])
-        if i in pl_d:
-            last_pl.append(pl_d[i])
+        # pivot at p is confirmed at p+3, so it becomes usable at i=p+3
+        if (i - 3) in ph_d:
+            last_ph.append(ph_d[i - 3])
+        if (i - 3) in pl_d:
+            last_pl.append(pl_d[i - 3])
         if len(last_ph) >= 2 and len(last_pl) >= 2:
             if last_ph[-1] > last_ph[-2] and last_pl[-1] > last_pl[-2]:
                 trend[i] = 1
@@ -337,13 +360,21 @@ def news_blocked(pair, now=None, events=None):
 # Live check (same logic as live_check.py check_one)
 # ---------------------------------------------------------------------------
 
-def check_pair(pair):
+def check_pair(pair, df=None):
     """Check one pair for a fresh DAT setup. Returns a dict with keys:
     pair, last_price, last_bar, h4_trend (-1/0/1), signal (None or a dict
     with side, pattern, entry, sl, tp1, tp2, risk, lot, entry_bar),
-    recent_setups, diag."""
+    recent_setups, diag. If df is given (15m OHLC with a tz-aware
+    DatetimeIndex), it is used as-is instead of fetching — for tests
+    and frozen-fixture runs. Default (df=None) fetches live data,
+    as before."""
     info = PAIRS[pair]
-    df = add_atr(fetch(info["ticker"]))
+    if df is None:
+        df = add_atr(fetch(info["ticker"]))
+    else:
+        df = df.copy()
+        if "atr" not in df.columns:
+            df = add_atr(df)
     o = df["Open"].values
     h = df["High"].values
     l = df["Low"].values
@@ -362,12 +393,14 @@ def check_pair(pair):
     pl_pos = np.array([p[0] for p in pl]) if pl else np.array([], dtype=int)
     pl_pr = np.array([p[1] for p in pl]) if pl else np.array([])
 
-    def near_zone(i, direction, extreme):
+    def near_zone(i, direction, extreme, entry_i):
         tol = ZONE_TOL_ATR * atr[i]
         if direction > 0:
-            m = (pl_pos < i) & (pl_pos >= i - ZONE_LOOKBACK)
+            m = ((pl_pos < i) & (pl_pos >= i - ZONE_LOOKBACK)
+                 & confirmed_zone_mask(pl_pos, entry_i))
             return bool(np.any(np.abs(pl_pr[m] - extreme) <= tol))
-        m = (ph_pos < i) & (ph_pos >= i - ZONE_LOOKBACK)
+        m = ((ph_pos < i) & (ph_pos >= i - ZONE_LOOKBACK)
+             & confirmed_zone_mask(ph_pos, entry_i))
         return bool(np.any(np.abs(ph_pr[m] - extreme) <= tol))
 
     last_price = float(c[-1])
@@ -400,7 +433,7 @@ def check_pair(pair):
             extreme = min(l[p_start:i - 1])
         else:
             extreme = max(h[p_start:i - 1])
-        if not near_zone(p_start, direction, extreme):
+        if not near_zone(p_start, direction, extreme, i):
             result["diag"]["zone_block"] += 1
             continue
         a = atr[i - 1]
@@ -489,8 +522,8 @@ def format_dat_signal(rec, pair):
         f"Lot size (ডেমো $1000, রিস্ক ১% = $10): {sig['lot']:.2f} লট\n"
         f"টাইমফ্রেম: M15 এন্ট্রি + H4 ট্রেন্ড | {trend_txt}\n"
         f"সেটআপের সময়: {sig.get('entry_bar', '')} (বাংলাদেশ)\n\n"
-        "⚠️ লাভের গ্যারান্টি নেই — এই স্ট্র্যাটেজি ব্যাকটেস্টে প্রায় "
-        "ব্রেক-ইভেন (২৪০ ট্রেডে +০.০৬R, উইন রেট ৪২.১%)। "
+        "⚠️ লাভের গ্যারান্টি নেই — এই স্ট্র্যাটেজি ব্যাকটেস্টে লোকসানে "
+        "(২৩৮ ট্রেডে −১৬.৪১R, উইন রেট ৪০.৩%)। "
         "আগে ডেমোতে যাচাই করো, রিয়েল টাকায় নয়।"
     )
 
