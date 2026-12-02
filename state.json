@@ -426,6 +426,35 @@
       "closed": "2026-12-01T20:00:00-05:00"
     }
   ],
+  "dat": {
+    "seen": [
+      "EURUSD|2026-12-02 15:15:00+06:00|SELL"
+    ],
+    "open": [
+      {
+        "pair": "EURUSD",
+        "side": "SELL",
+        "pattern": "Bearish Engulfing",
+        "entry": 1.08625,
+        "sl": 1.08726,
+        "tp1": 1.08473,
+        "tp2": 1.08322,
+        "risk": 0.00101,
+        "lot": 0.09,
+        "spread": 0.0001,
+        "dir": -1,
+        "entry_bar": "2026-12-02 15:15:00+06:00",
+        "tp1_done": false,
+        "r_banked": 0.0
+      }
+    ],
+    "day_counts": {
+      "EURUSD|2026-12-02": 1
+    },
+    "stats": {},
+    "last_check": "2026-12-02T10:28:38.747305+00:00",
+    "history": []
+  },
   "summary": "2026-12-01",
   "pending_report": null,
   "price_alerts": {
