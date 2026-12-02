@@ -107,7 +107,7 @@ def _fmt(pair, value):
 
 def fetch(ticker, period="60d", interval="15m"):
     df = yf.download(ticker, period=period, interval=interval,
-                     progress=False, auto_adjust=False, threads=False)
+                     progress=False, auto_adjust=False, threads=False, timeout=30)
     if df is None or df.empty:
         raise RuntimeError(f"no data {ticker}")
     if isinstance(df.columns, pd.MultiIndex):
@@ -772,7 +772,7 @@ def _dat_live_quote(pair, quote_fn=None):
             return None
     try:
         q = yf.download(ticker, period="1d", interval="1m", progress=False,
-                        auto_adjust=False, threads=False)
+                        auto_adjust=False, threads=False, timeout=30)
         if q is None or q.empty:
             return None
         if isinstance(q.columns, pd.MultiIndex):
