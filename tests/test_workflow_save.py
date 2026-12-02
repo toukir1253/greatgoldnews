@@ -176,7 +176,7 @@ def test_workflow_has_timeout_validate_gate_and_alert(name, engine):
     text = _read_workflow(name)
     assert "timeout-minutes: 15" in text
     validate_at = _step_line(text, "Validate state before save")
-    engine_at = _step_line(text, f"Run V2.3 signal engine" if engine == "bot"
+    engine_at = _step_line(text, f"Run V2.18 signal engine" if engine == "bot"
                            else "Run news and market status")
     save_at = _step_line(text, "Save signal state" if engine == "bot"
                          else "Save news state")
@@ -237,7 +237,7 @@ def test_workflow_actions_pinned_to_commit_sha():
 
 # ------------------------------------------------------- save-step simulation
 
-SAVE_CMD = ('bash scripts/save_state.sh "update V2.3 signal state" '
+SAVE_CMD = ('bash scripts/save_state.sh "update V2.18 signal state" '
             'sent_journal.jsonl state.json calendar_cache.json')
 SAVE_ENV = {"SAVE_RETRY_DELAY": "0"}
 
