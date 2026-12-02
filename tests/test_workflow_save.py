@@ -6,6 +6,7 @@ push failure fails the step / bot-failure save still runs)."""
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -210,6 +211,28 @@ def test_workflow_save_step_calls_save_state_script():
         # The old inline save script is gone.
         assert "for attempt in 1 2 3" not in text
         assert "postpush" not in text
+
+
+def test_workflow_actions_pinned_to_commit_sha():
+    """Phase 5 item 4: no floating action tags. Every `uses:` line must
+    name a full 40-hex commit SHA (with the old tag kept as a comment
+    so the version stays readable). A moving tag could otherwise swap
+    the code under a future run."""
+    sha_re = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([0-9a-f]{40})"
+                        r"( # v[0-9]+)?$")
+    for name in ("signal.yml", "news.yml"):
+        uses = [line.strip()[len("- uses: "):].strip()
+                for line in _read_workflow(name).splitlines()
+                if line.strip().startswith("- uses: ")]
+        assert uses, f"{name}: no uses: lines found"
+        for spec in uses:
+            m = sha_re.match(spec)
+            assert m, f"{name}: action not SHA-pinned: {spec!r}"
+    # The pinned SHAs are the v4/v5 tag tips verified 2026-12-02.
+    text = _read_workflow("signal.yml")
+    assert "actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4" in text
+    assert ("actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065"
+            " # v5" in text)
 
 
 # ------------------------------------------------------- save-step simulation
