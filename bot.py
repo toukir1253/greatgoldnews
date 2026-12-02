@@ -1,4 +1,9 @@
-"""Gold signal bot V2.13 — /price /news /performance, DXY filter, S/R + lot size, VWAP.
+"""Gold signal bot V2.14 — /price /news /performance, DXY filter, S/R + lot size, VWAP.
+
+V2.14: /price is now answered directly by the Cloudflare Worker (spot, in
+  seconds); auto outcome reports when a signal closes (WIN/LOSS/TIMEOUT/
+  AMBIGUOUS); price alerts near the decision-note levels (support 3567 /
+  resistance 3742, 27 Nov 2026 data).
 
 V2.13: Spot prices — signals and /price now use live spot XAU/USD
   (gold-api.com, free, no key) for entry/SL/TP and the /price quote, so they
@@ -810,8 +815,11 @@ def validate_live_entry(candidate):
 
 
 def update_outcomes(state, m15):
-    """Evaluate each completed post-entry candle; same-bar SL/TP is ambiguous."""
+    """Evaluate each completed post-entry candle; same-bar SL/TP is ambiguous.
+    Returns the list of trades that closed on this run (for the V2.14 auto
+    outcome report)."""
     still_open = []
+    closed = []
     for trade in state["open"]:
         try:
             entry_time = pd.Timestamp(trade["candle"])
@@ -858,11 +866,80 @@ def update_outcomes(state, m15):
             trade["result"] = result
             trade["closed"] = close_time
             state["history"].append(trade)
+            closed.append(trade)
         else:
             still_open.append(trade)
 
     state["open"] = still_open
     state["history"] = state["history"][-300:]
+    return closed
+
+
+ALERT_LEVELS = (("সাপোর্ট", 3567.0), ("রেজিস্ট্যান্স", 3742.0))  # V2.14: decision-note levels (27 Nov 2026 data)
+ALERT_NEAR_POINTS = 10.0   # alert when spot comes within $10 of a level
+ALERT_REARM_POINTS = 25.0  # re-arm only after price moves $25 away
+
+
+def outcome_report_text(trade):
+    """V2.14: Bengali report for a closed signal trade (sent automatically)."""
+    side = trade.get("side", "")
+    strat = trade.get("strategy", "")
+    result = trade.get("result", "")
+    entry = float(trade.get("entry_spot", trade["entry"]))
+    risk = abs(float(trade["entry"]) - float(trade["sl"]))
+    shift = float(trade.get("spot_shift", 0.0))
+    emoji = {"WIN": "✅", "LOSS": "❌", "TIMEOUT": "⏱️", "AMBIGUOUS": "❓"}.get(result, "")
+    if result == "WIN":
+        close_price = float(trade.get("tp_spot", trade["tp"]))
+        r_txt = f"+{REWARD_RISK:.1f}R"
+    elif result == "LOSS":
+        close_price = float(trade.get("sl_spot", trade["sl"]))
+        r_txt = "-1.0R"
+    elif result == "TIMEOUT":
+        close_price = float(trade.get("expiry_close", trade["entry"])) + shift
+        r_val = (close_price - entry) / risk if side == "BUY" else (entry - close_price) / risk
+        r_txt = f"{r_val:+.2f}R"
+    else:  # AMBIGUOUS
+        close_price = entry
+        r_txt = "অনিশ্চিত"
+    dur_txt = ""
+    try:
+        start = datetime.fromisoformat(trade["candle"])
+        end = datetime.fromisoformat(trade["closed"])
+        mins = int((end - start).total_seconds() / 60)
+        dur_txt = f" | সময়: {mins // 60} ঘণ্টা {mins % 60} মিনিট" if mins >= 60 else f" | সময়: {mins} মিনিট"
+    except Exception:
+        pass
+    result_bn = {"WIN": "জিতেছে (TP হিট)", "LOSS": "হেরেছে (SL হিট)", "TIMEOUT": "সময় শেষ", "AMBIGUOUS": "SL ও TP একই ক্যান্ডেলে"}.get(result, result)
+    return (
+        f"📊 সিগন্যাল ফলাফল {emoji}\n"
+        f"{strat} {side} — {result_bn}\n"
+        f"Entry: {entry:.2f} → Close: {close_price:.2f}\n"
+        f"ফল: {r_txt}{dur_txt}"
+    )
+
+
+def check_price_alerts(state):
+    """V2.14: alert once when spot gold comes near the decision-note levels
+    (support 3567 / resistance 3742); re-arms after price moves away."""
+    spot = spot_quote()
+    if spot is None:
+        return
+    price = spot[0]
+    alerts = state.setdefault("price_alerts", {})
+    for label, level in ALERT_LEVELS:
+        entry = alerts.setdefault(label, {"armed": True})
+        dist = abs(price - level)
+        if entry.get("armed", True) and dist <= ALERT_NEAR_POINTS:
+            direction = "উপরে" if price >= level else "নিচে"
+            send(
+                f"🔔 সোনা {label} {level:.0f}-এর কাছে!\n"
+                f"এখন স্পট: {price:.2f} ({label} থেকে {dist:.2f} {direction})\n"
+                "সিদ্ধান্তপত্রের স্তরগুলো দেখে নিও — ৪ ডিসেম্বর চাকরির প্রতিবেদন, ৯ ডিসেম্বর ফেডের সিদ্ধান্ত।"
+            )
+            entry["armed"] = False
+        elif not entry.get("armed", True) and dist > ALERT_REARM_POINTS:
+            entry["armed"] = True
 
 
 def is_today_bd(iso_time, today):
@@ -1034,7 +1111,15 @@ def main(manual=False):
 
     m15 = market_data("15m", "5d")
     h1 = market_data("1h", "1mo")
-    update_outcomes(state, m15)
+    closed_trades = update_outcomes(state, m15)
+    # V2.14: report each closed signal automatically (WIN/LOSS/TIMEOUT/AMBIGUOUS).
+    for trade in closed_trades:
+        try:
+            send(outcome_report_text(trade))
+        except Exception as exc:
+            print("Outcome report failed:", exc)
+    # V2.14: price alerts near the decision-note levels.
+    check_price_alerts(state)
 
     # Manual /signal requests must not trigger the scheduled daily report.
     if not manual:
@@ -1145,7 +1230,7 @@ def main(manual=False):
         sr_note = f"সাপোর্ট: {sup + shift:.2f} | রেজিস্ট্যান্স: {res + shift:.2f} ({price_tag}, H1 শেষ ৫০ candle)\n"
     lot_note = lot_size_text(sl_points)
     message = (
-        f"🥇 GOLD {candidate['side']} — V2.13\n"
+        f"🥇 GOLD {candidate['side']} — V2.14\n"
         f"{cat_label} — {strat}{star}\n"
         f"{weak_note}"
         f"Entry: {candidate['entry_spot']:.2f} ({price_tag})\n"

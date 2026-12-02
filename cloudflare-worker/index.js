@@ -55,6 +55,51 @@ export default {
     if (command === "fourcust") command = "forecast";
     if (command === "analyses") command = "analysis";
 
+    if (command === "price") {
+      // V2.14: answer /price directly here — live spot XAU/USD from
+      // gold-api.com + GC=F futures from the Yahoo chart API. No GitHub
+      // dispatch, so the reply arrives in seconds instead of 1-3 minutes.
+      try {
+        const stamp = new Intl.DateTimeFormat("en-GB", {
+          timeZone: "Asia/Dhaka", day: "2-digit", month: "short",
+          hour: "numeric", minute: "2-digit", hour12: true
+        }).format(new Date());
+        const [spotRes, futRes] = await Promise.all([
+          fetch("https://api.gold-api.com/price/XAU", { headers: { accept: "application/json" } }),
+          fetch("https://query1.finance.yahoo.com/v8/finance/chart/GC=F?range=5d&interval=1d", { headers: { "user-agent": "Mozilla/5.0" } })
+        ]);
+        let spot = null;
+        if (spotRes.ok) {
+          const s = await spotRes.json().catch(() => null);
+          if (s && typeof s.price === "number") spot = s.price;
+        }
+        let fut = null, prevClose = null;
+        if (futRes.ok) {
+          const f = await futRes.json().catch(() => null);
+          const meta = f && f.chart && f.chart.result && f.chart.result[0] && f.chart.result[0].meta;
+          if (meta && typeof meta.regularMarketPrice === "number") {
+            fut = meta.regularMarketPrice;
+            prevClose = meta.chartPreviousClose || meta.previousClose || null;
+          }
+        }
+        if (spot === null && fut === null) {
+          await telegramSend(env, chatId, "🥇 GOLD PRICE\nলাইভ দাম পাওয়া যায়নি — স্পট ও Yahoo ফিড দুটোই চেক করো।");
+          return new Response("OK", { status: 200 });
+        }
+        const lines = [`🥇 GOLD PRICE — ${stamp} (বাংলাদেশ)`];
+        if (spot !== null) lines.push(`স্পট (XAU/USD): ${spot.toFixed(2)}`);
+        else lines.push("স্পট পাওয়া যায়নি — ফিউচার দেখানো হচ্ছে।");
+        if (fut !== null) lines.push(`ফিউচার (GC=F): ${fut.toFixed(2)}`);
+        if (fut !== null && prevClose) lines.push(`গতকালের ক্লোজ থেকে (ফিউচার): ${((fut / prevClose - 1) * 100).toFixed(2)}%`);
+        lines.push("স্পট = MT5-এর দাম; ফিউচার সাধারণত স্পটের চেয়ে একটু বেশি থাকে।");
+        await telegramSend(env, chatId, lines.join("\n"));
+      } catch (e) {
+        console.log("Direct /price failed:", e);
+        await telegramSend(env, chatId, "🥇 GOLD PRICE\nলাইভ দাম পাওয়া যায়নি — একটু পরে আবার চেষ্টা করো।");
+      }
+      return new Response("OK", { status: 200 });
+    }
+
     const apiUrl = "https://api.github.com/repos/toukir1253/greatgoldnews/actions/workflows/signal.yml/dispatches";
     const gh = await fetch(apiUrl, {
       method: "POST",
