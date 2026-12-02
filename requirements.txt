@@ -1,4 +1,9 @@
-yfinance
-pandas
-requests
-matplotlib
+# Pinned 2026-12-02 (V2.18 Phase 5 item 1) — the versions the bot runs
+# and tests against. Unpinned installs drifted before; pin so a new
+# release cannot silently change bot behaviour. numpy is pinned too
+# because pandas resolves it (a future numpy major could break pandas).
+yfinance==1.8.0
+pandas==3.1.2
+requests==2.34.2
+matplotlib==3.11.2
+numpy==2.5.5
