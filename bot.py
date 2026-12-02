@@ -1,4 +1,9 @@
-"""Gold signal bot V2.12 — /price /news /performance, DXY filter, S/R + lot size, VWAP.
+"""Gold signal bot V2.13 — /price /news /performance, DXY filter, S/R + lot size, VWAP.
+
+V2.13: Spot prices — signals and /price now use live spot XAU/USD
+  (gold-api.com, free, no key) for entry/SL/TP and the /price quote, so they
+  match MT5. Strategy candles still come from GC=F (Yahoo); the futures->spot
+  shift preserves SL/TP distances. Falls back to GC=F if spot is unavailable.
 
 V2.12: Weak strategies disabled — MACD, Bollinger, Breakout, Engulfing,
   RSI Divergence and Ichimoku no longer send signals (they lost -8 to -22R
@@ -55,6 +60,7 @@ SL_ATR_BUFFER = 0.20
 REWARD_RISK = 2.0
 LIVE_MAX_DRIFT_ATR = 0.50  # V2.4 loosened from 0.25: live price may drift up to 0.50 ATR from candle close
 LIVE_QUOTE_MAX_AGE_SECONDS = 900  # V2.7: was 180 — Yahoo GC=F 1m feed lags ~10 min (quote stale 659s blocked signals), so allow up to 15 min; drift check (0.50 ATR) still protects entry
+SPOT_API_URL = "https://api.gold-api.com/price/XAU"  # V2.13: free spot XAU/USD, no key
 TRADE_EXPIRY_BARS = 96
 LOOKBACK_CANDLES = 4  # V2.3: also check the last 4 closed M15 candles (~60 min)
 
@@ -733,6 +739,27 @@ STRATEGY_FUNCTIONS = [
     vwap_signal,         # WEAK — kept (backtest +14.0R)
 ]
 
+def spot_quote(timeout=10):
+    """V2.13: live spot XAU/USD from gold-api.com (free, no key).
+    Returns (price, updated_at_utc, age_seconds) or None when unavailable
+    or too stale. Only the price display/anchoring uses spot; strategy
+    candles stay on GC=F."""
+    try:
+        resp = requests.get(SPOT_API_URL, timeout=timeout)
+        resp.raise_for_status()
+        data = resp.json()
+        price = float(data["price"])
+        stamp = pd.Timestamp(data.get("updatedAt")) if data.get("updatedAt") else pd.Timestamp.now(tz="UTC")
+        stamp = stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+        age = (pd.Timestamp.now(tz="UTC") - stamp).total_seconds()
+        if price <= 0 or age < -60 or age > LIVE_QUOTE_MAX_AGE_SECONDS:
+            return None
+        return price, stamp, age
+    except Exception as exc:
+        print("Spot quote unavailable:", exc)
+        return None
+
+
 def validate_live_entry(candidate):
     """Fetch a fresh 1-minute quote and reject entries that have drifted."""
     quote = yf.download(SYMBOL, period="1d", interval="1m", progress=False, auto_adjust=False, threads=False)
@@ -760,6 +787,25 @@ def validate_live_entry(candidate):
     candidate["tp"] = live + REWARD_RISK*risk if candidate["side"] == "BUY" else live - REWARD_RISK*risk
     candidate["quote_time"] = stamp.isoformat()
     candidate["drift"] = drift
+    # V2.13: anchor DISPLAYED prices to live SPOT (gold-api) so they match
+    # MT5 XAU/USD. Futures entry/SL/TP stay on the candidate for outcome
+    # evaluation against GC=F candles; the shift preserves risk distances.
+    spot = spot_quote()
+    candidate["price_source"] = "ফিউচার (স্পট পাওয়া যায়নি)"
+    candidate["spot_shift"] = 0.0
+    if spot is not None:
+        spot_price, spot_stamp, _spot_age = spot
+        shift = spot_price - live
+        candidate["entry_spot"] = spot_price
+        candidate["sl_spot"] = float(candidate["sl"]) + shift
+        candidate["tp_spot"] = float(candidate["tp"]) + shift
+        candidate["spot_shift"] = shift
+        candidate["spot_time"] = spot_stamp.isoformat()
+        candidate["price_source"] = "স্পট"
+    else:
+        candidate["entry_spot"] = float(candidate["entry"])
+        candidate["sl_spot"] = float(candidate["sl"])
+        candidate["tp_spot"] = float(candidate["tp"])
     return candidate
 
 
@@ -830,19 +876,22 @@ def is_today_bd(iso_time, today):
 
 
 def price_command():
-    """V2.8 /price: live GC=F 1m quote + change vs previous daily close."""
+    """V2.13 /price: live SPOT XAU/USD (gold-api) + GC=F futures for reference."""
+    spot = spot_quote()
     quote = yf.download(SYMBOL, period="1d", interval="1m", progress=False,
                         auto_adjust=False, threads=False)
-    if quote is None or quote.empty:
-        send("🥇 GOLD PRICE\nলাইভ দাম পাওয়া যায়নি — Yahoo ফিড চেক করো।")
+    fut_price, fut_age, fut_stamp = None, None, None
+    if quote is not None and not quote.empty:
+        if isinstance(quote.columns, pd.MultiIndex):
+            quote.columns = quote.columns.get_level_values(0)
+        quote = quote.dropna(subset=["Close"])
+        fut_stamp = pd.Timestamp(quote.index[-1])
+        fut_stamp = fut_stamp.tz_localize("UTC") if fut_stamp.tzinfo is None else fut_stamp.tz_convert("UTC")
+        fut_price = float(quote["Close"].iloc[-1])
+        fut_age = (pd.Timestamp.now(tz="UTC") - fut_stamp).total_seconds()
+    if spot is None and fut_price is None:
+        send("🥇 GOLD PRICE\nলাইভ দাম পাওয়া যায়নি — স্পট ও Yahoo ফিড দুটোই চেক করো।")
         return
-    if isinstance(quote.columns, pd.MultiIndex):
-        quote.columns = quote.columns.get_level_values(0)
-    quote = quote.dropna(subset=["Close"])
-    stamp = pd.Timestamp(quote.index[-1])
-    stamp = stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
-    price = float(quote["Close"].iloc[-1])
-    age = (pd.Timestamp.now(tz="UTC") - stamp).total_seconds()
     change_txt = ""
     try:
         daily = yf.download(SYMBOL, period="5d", interval="1d", progress=False,
@@ -851,16 +900,23 @@ def price_command():
             if isinstance(daily.columns, pd.MultiIndex):
                 daily.columns = daily.columns.get_level_values(0)
             prev_close = float(daily["Close"].dropna().iloc[-2])
-            change_txt = f"\nগতকালের ক্লোজ থেকে: {(price / prev_close - 1) * 100:+.2f}%"
+            if fut_price is not None:
+                change_txt = f"গতকালের ক্লোজ থেকে (ফিউচার): {(fut_price / prev_close - 1) * 100:+.2f}%"
     except Exception as exc:
         print("Price change unavailable:", exc)
+    stamp = spot[1] if spot is not None else fut_stamp
     bd_stamp = stamp.astimezone(BD).strftime("%d %b, %I:%M %p")
-    send(
-        f"🥇 GOLD PRICE — {bd_stamp} (বাংলাদেশ)\n"
-        f"দাম: {price:.2f}{change_txt}\n"
-        f"কোটের বয়স: {age:.0f}s\n"
-        "Yahoo GC=F futures proxy; spot XAU/USD নয়, delayed হতে পারে।"
-    )
+    lines = [f"🥇 GOLD PRICE — {bd_stamp} (বাংলাদেশ)"]
+    if spot is not None:
+        lines.append(f"স্পট (XAU/USD): {spot[0]:.2f} ({spot[2]:.0f}s আগের)")
+    else:
+        lines.append("স্পট পাওয়া যায়নি — ফিউচার দেখানো হচ্ছে।")
+    if fut_price is not None:
+        lines.append(f"ফিউচার (GC=F): {fut_price:.2f} ({fut_age:.0f}s আগের)")
+    if change_txt:
+        lines.append(change_txt)
+    lines.append("স্পট = MT5-এর দাম; ফিউচার সাধারণত স্পটের চেয়ে একটু বেশি থাকে।")
+    send("\n".join(lines))
 
 
 def news_command():
@@ -1066,6 +1122,13 @@ def main(manual=False):
         else:
             weak_note = (f"⚠️ নতুন স্ট্র্যাটেজি — ব্যাকটেস্টে {br}R হলেও মাত্র একটা "
                          "ডাউনট্রেন্ড উইন্ডোর ফল, সাবধানে ট্রেড করো।\n")
+    # V2.13: displayed prices are spot-anchored (see validate_live_entry);
+    # fall back to the futures label when spot was unavailable.
+    price_tag = "স্পট" if candidate.get("price_source") == "স্পট" else "ফিউচার"
+    if price_tag == "স্পট":
+        mt5_note = "এন্ট্রি/SL/TP স্পট দামে দেওয়া — MT5-এর XAU/USD-তে সরাসরি মিলবে (ব্রোকারের স্প্রেড আলাদা হতে পারে)।\n"
+    else:
+        mt5_note = "স্পট পাওয়া যায়নি, তাই ফিউচার দাম দেওয়া হয়েছে — MT5-এর স্পট দামে দূরত্ব বসিয়ে নিও।\n"
     # V2.8: DXY filter (warn only, never blocks a Strong signal) + S/R + lot size.
     dxy = dxy_status()
     dxy_note = ""
@@ -1078,29 +1141,30 @@ def main(manual=False):
     sup, res = support_resistance(h1)
     sr_note = ""
     if sup is not None and res is not None:
-        sr_note = f"সাপোর্ট: {sup:.2f} | রেজিস্ট্যান্স: {res:.2f} (H1 শেষ ৫০ candle)\n"
+        shift = float(candidate.get("spot_shift", 0.0))
+        sr_note = f"সাপোর্ট: {sup + shift:.2f} | রেজিস্ট্যান্স: {res + shift:.2f} ({price_tag}, H1 শেষ ৫০ candle)\n"
     lot_note = lot_size_text(sl_points)
     message = (
-        f"🥇 GOLD {candidate['side']} — V2.12\n"
+        f"🥇 GOLD {candidate['side']} — V2.13\n"
         f"{cat_label} — {strat}{star}\n"
         f"{weak_note}"
-        f"Entry: {candidate['entry']:.2f} (live quote)\n"
-        f"Stop Loss: {candidate['sl']:.2f}\n"
-        f"Take Profit: {candidate['tp']:.2f}\n"
+        f"Entry: {candidate['entry_spot']:.2f} ({price_tag})\n"
+        f"Stop Loss: {candidate['sl_spot']:.2f} ({price_tag})\n"
+        f"Take Profit: {candidate['tp_spot']:.2f} ({price_tag})\n"
         f"SL দূরত্ব: {sl_points:.2f} pts | TP দূরত্ব: {tp_points:.2f} pts\n"
         f"{sr_note}"
         f"{dxy_note}"
         f"Lot size (0.01 lot = $1 per $1 move): {lot_note}\n"
-        "MT5-তে নিজের স্পট দামের সাথে এই দূরত্ব বসান; উপরের সংখ্যা হুবহু কপি করবেন না (ফিউচার ≠ স্পট)।\n"
+        f"{mt5_note}"
         "⚠️ লট সাইজ শুধু উদাহরণ — আগে demo-তে যাচাই করো, ব্রোকারের কন্ট্রাক্ট সাইজ ভিন্ন হতে পারে।\n"
         f"Risk/Reward: 1:{REWARD_RISK:.1f}\n"
         f"Setup score: {candidate['score']}/100 | RSI: {candidate['rsi']:.1f}\n"
-        f"Live quote: {candidate['quote_time']} | Drift: {candidate['drift']:.2f}\n"
+        f"Live quote: {candidate['quote_time']} | Drift: {candidate['drift']:.2f} | দাম: {price_tag}\n"
         f"টাইমফ্রেম: M15 entry + H1 trend | Drift limit: {LIVE_MAX_DRIFT_ATR:.2f} ATR\n"
         f"{old_note}"
         f"আজকের সিগন্যাল: {number} | বাংলাদেশ সময়\n"
         f"News calendar: {calendar_source}\n\n"
-        "ডেটা: Yahoo GC=F gold-futures proxy, spot XAU/USD নয়। "
+        "ক্যান্ডেল: Yahoo GC=F (ফিউচার); দাম: স্পট XAU/USD (gold-api)। "
         "স্কোর জয়ের সম্ভাবনা নয়; আগে demo-তে যাচাই করো।" + ("\n⚠️ ক্যালেন্ডার অনুপলব্ধ: নিউজ ব্ল্যাকআউট যাচাই করা যায়নি।" if calendar_source == "unavailable" else "")
     )
     send(message)  # Persist count only after Telegram confirms delivery.
