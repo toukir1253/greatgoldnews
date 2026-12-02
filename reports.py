@@ -1,6 +1,9 @@
 """Telegram chart reports: economic calendar, gold forecast and M15 analysis."""
 import io
+import json
+import logging
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -8,6 +11,51 @@ import pandas as pd
 import requests
 import yfinance as yf
 from bot import SYMBOL, TOKEN, CHAT, CHATS, REPLY_TO, CAL_URLS
+
+logger = logging.getLogger(__name__)
+
+# Pair-aware reports (V2.15): run_report(command, pair=None). pair=None means
+# XAUUSD — today's gold-only behavior, unchanged.
+PAIR_ALIASES = {"GOLD": "XAUUSD", "SILVER": "XAGUSD", "USOIL": "WTI", "OIL": "WTI"}
+VALID_PAIRS = ("XAUUSD", "XAGUSD", "WTI", "BTCUSD", "GBPUSD", "USDJPY", "EURUSD")
+PAIR_BN = {"XAUUSD": "সোনা", "XAGUSD": "সিলভার", "WTI": "তেল", "BTCUSD": "বিটকয়েন",
+           "GBPUSD": "পাউন্ড", "USDJPY": "ইয়েন", "EURUSD": "ইউরো"}
+# Currencies whose calendar events matter for each pair.
+PAIR_CURRENCIES = {"XAUUSD": {"USD"}, "XAGUSD": {"USD"}, "WTI": {"USD"}, "BTCUSD": {"USD"},
+                   "GBPUSD": {"GBP", "USD"}, "USDJPY": {"USD", "JPY"}, "EURUSD": {"EUR", "USD"}}
+
+# DAT signal check for non-gold pairs (created in parallel by another agent).
+# Guarded import: if the module is not there yet, fall back to today's
+# gold-only behavior and log it.
+try:
+    from dat_signals import check_pair as _dat_check_pair
+except ImportError:
+    _dat_check_pair = None
+    logger.warning("dat_signals.py not available; pair reports fall back to gold-only behavior")
+
+
+def normalize_pair(pair):
+    """Canonical pair string, or None for no pair / empty. Raises ValueError on unknown pair."""
+    if pair is None:
+        return None
+    text = str(pair).strip().upper()
+    if not text:
+        return None
+    if text in VALID_PAIRS:
+        return text
+    if text in PAIR_ALIASES:
+        return PAIR_ALIASES[text]
+    raise ValueError(f"অজানা পেয়ার: {pair}. বৈধ পেয়ার: {', '.join(VALID_PAIRS)}")
+
+
+def load_dat_backtest():
+    """Per-pair DAT backtest totals from dat_backtest.json (repo root), if present."""
+    try:
+        data = json.loads((Path(__file__).resolve().parent / "dat_backtest.json").read_text(encoding="utf-8"))
+        return data
+    except Exception as exc:
+        logger.warning("dat_backtest.json unavailable: %s", exc)
+        return {}
 
 UTC = timezone.utc
 BD = timezone(timedelta(hours=6))
@@ -51,11 +99,16 @@ def get_calendar():
             errors.append(str(exc))
     raise RuntimeError("Economic calendar unavailable: " + " | ".join(errors[-2:]))
 
-def calendar_report():
+def calendar_report(currencies=None, pair=None):
+    """Calendar chart. currencies=None (or pair=None) = today's USD-only calendar.
+    With a pair, events are filtered to that pair's currencies."""
+    if currencies is None:
+        currencies = PAIR_CURRENCIES.get(pair, {"USD"}) if pair else {"USD"}
+    label = "+".join(sorted(currencies))
     now = datetime.now(UTC)
     rows = []
     for item in get_calendar():
-        if item.get("country") != "USD": continue
+        if item.get("country") not in currencies: continue
         try:
             stamp = datetime.fromisoformat(item["date"].replace("Z", "+00:00"))
             if stamp.tzinfo is None: stamp = stamp.replace(tzinfo=UTC)
@@ -66,22 +119,22 @@ def calendar_report():
     rows.sort(key=lambda x: x[0])
     if not rows:
         from bot import send
-        send("📅 USD Economic Calendar\nআগামী ৭ দিনের জন্য কোনো USD ইভেন্ট পাওয়া যায়নি।")
+        send(f"📅 {label} Economic Calendar\nআগামী ৭ দিনের জন্য কোনো {label} ইভেন্ট পাওয়া যায়নি।")
         return
     rows = rows[:20]
     colors = {"High": "#e74c3c", "Medium": "#f39c12", "Low": "#f1c40f", "Holiday": "#95a5a6"}
     fig, ax = plt.subplots(figsize=(11, max(4, len(rows) * .4)))
     ax.axis("off")
-    cells = [[t.astimezone(BD).strftime("%a %d %b %I:%M %p"), str(e.get("title", "USD event"))[:45],
+    cells = [[t.astimezone(BD).strftime("%a %d %b %I:%M %p"), str(e.get("title", f"{label} event"))[:45],
               str(e.get("impact", "Other")), str(e.get("forecast") or "—"), str(e.get("previous") or "—")] for t,e in rows]
-    table = ax.table(cellText=cells, colLabels=["Bangladesh time", "USD event", "Impact", "Forecast", "Previous"],
+    table = ax.table(cellText=cells, colLabels=["Bangladesh time", f"{label} event", "Impact", "Forecast", "Previous"],
                      cellLoc="left", loc="center", colWidths=[.23,.39,.13,.12,.12])
     table.auto_set_font_size(False); table.set_fontsize(8); table.scale(1, 1.5)
     for i, (_, event) in enumerate(rows, start=1):
         table[(i,2)].set_facecolor(colors.get(event.get("impact"), "#ecf0f1"))
-    ax.set_title("USD ECONOMIC CALENDAR • NEXT 7 DAYS", fontsize=14, pad=18)
+    ax.set_title(f"{label} ECONOMIC CALENDAR • NEXT 7 DAYS", fontsize=14, pad=18)
     fig.tight_layout()
-    send_chart(fig, "📅 USD Economic Calendar — বাংলাদেশ সময়। লাল=High, কমলা=Medium, হলুদ=Low impact।")
+    send_chart(fig, f"📅 {label} Economic Calendar — বাংলাদেশ সময়। লাল=High, কমলা=Medium, হলুদ=Low impact।")
 
 def get_market(period, interval):
     data = yf.download(SYMBOL, period=period, interval=interval, progress=False, auto_adjust=False, threads=False)
@@ -223,10 +276,125 @@ def chart_report(command):
     ax.set_title(title); ax.grid(alpha=.25); ax.legend(); fig.autofmt_xdate(); fig.tight_layout()
     send_chart(fig, caption)
 
-def run_report(command):
+def _dat_backtest_line(pair):
+    """Honest one-line DAT backtest record for a pair, from dat_backtest.json."""
+    data = load_dat_backtest()
+    per_pair = data.get("per_pair") or {}
+    rec = per_pair.get(pair)
+    if rec:
+        return (f"DAT ব্যাকটেস্ট ({pair}): {rec.get('total_trades', '?')} ট্রেড, "
+                f"{rec.get('total_net_R', '?')}R, উইন রেট {rec.get('win_rate_pct', '?')}%।")
+    if pair == "EURUSD":
+        return "DAT ব্যাকটেস্ট: EURUSD কখনো ব্যাকটেস্ট করা হয়নি — এর কোনো পারফরম্যান্স তথ্য নেই।"
+    overall = data.get("overall") or {}
+    if overall:
+        return (f"DAT ব্যাকটেস্ট (সব পেয়ার মিলিয়ে): {overall.get('total_trades', 240)} ট্রেড, "
+                f"{overall.get('total_net_R', 0.06)}R — প্রায় ব্রেক-ইভেন।")
+    return "DAT ব্যাকটেস্ট (সব পেয়ার মিলিয়ে): ২৪০ ট্রেড, +০.০৬R — প্রায় ব্রেক-ইভেন।"
+
+
+def _dat_text_fallback(command, rec, pair):
+    """Build the Bengali DAT forecast/analysis text from a check_pair() result dict.
+
+    check_pair() returns h4_trend as -1/0/1, signal as None or a setup dict
+    (side/pattern/entry/sl/tp1/tp2/lot/entry_bar), recent_setups as a list of
+    such dicts, and diag as a dict of counters. It exposes no explicit S/R
+    keys, so the nearest zone is derived from the latest setup's SL — the SL
+    sits just beyond the swing extreme (prev high/low + 1 ATR), i.e. at the
+    zone the setup traded off."""
+    bn = PAIR_BN.get(pair, pair)
+    lines = [f"📊 {bn} ({pair}) — {'ফোরকাস্ট' if command == 'forecast' else 'অ্যানালাইসিস'}",
+             f"🕐 {datetime.now(BD):%d %b %Y, %I:%M %p} বাংলাদেশ", ""]
+    price = rec.get("last_price")
+    if price is not None:
+        try:
+            lines.append(f"শেষ দাম: {float(price):.2f}")
+        except (TypeError, ValueError):
+            lines.append(f"শেষ দাম: {price}")
+    trend = rec.get("h4_trend")
+    trend_txt = {1: "আপ / ঊর্ধ্বমুখী (HH+HL)", -1: "ডাউন / নিম্নমুখী (LH+LL)",
+                 0: "সাইডওয়েজ / রেঞ্জ"}.get(trend, str(trend) if trend is not None else None)
+    if trend_txt:
+        lines.append(f"H4 ট্রেন্ড: {trend_txt}")
+    setups = rec.get("recent_setups") or []
+    if isinstance(setups, list) and setups and isinstance(setups[-1], dict):
+        latest = setups[-1]
+        sl = latest.get("sl")
+        if sl is not None:
+            if latest.get("side") == "BUY":
+                lines.append(f"নিকটতম সাপোর্ট জোন: {sl} (সাম্প্রতিক সুইং লো + 1 ATR বাফার)")
+            elif latest.get("side") == "SELL":
+                lines.append(f"নিকটতম রেজিস্ট্যান্স জোন: {sl} (সাম্প্রতিক সুইং হাই + 1 ATR বাফার)")
+    else:
+        lines.append("নিকটতম S/R জোন: এই চেকে কোনো সেটআপ পাওয়া যায়নি।")
+    signal = rec.get("signal")
+    if isinstance(signal, dict):
+        side_bn = "বাই (BUY)" if signal.get("side") == "BUY" else "সেল (SELL)"
+        lines.append("")
+        lines.append(f"📈 DAT সিগন্যাল: {side_bn} — {signal.get('pattern', '')}")
+        lines.append(f"Entry: {signal.get('entry')} | SL: {signal.get('sl')} | TP1: {signal.get('tp1')} | TP2: {signal.get('tp2')}")
+        if signal.get("lot") is not None:
+            lines.append(f"Lot (ডেমো $1000, রিস্ক ১%): {signal.get('lot')}")
+    elif signal:
+        lines.append(f"DAT সিগন্যাল: {signal}")
+    else:
+        lines.append("DAT সিগন্যাল: এখন কোনো ফ্রেশ সেটআপ নেই।")
+    if isinstance(setups, list) and setups:
+        lines.append("")
+        lines.append("সাম্প্রতিক সেটআপ:")
+        for setup in setups[-3:]:
+            if isinstance(setup, dict):
+                lines.append(f"• {setup.get('side', '')} {setup.get('pattern', '')} — এন্ট্রি {setup.get('entry')}, "
+                            f"স্ট্যাটাস {setup.get('status', '')} ({setup.get('bars_ago', '?')} বার আগে)")
+            else:
+                lines.append(f"• {setup}")
+    diag = rec.get("diag")
+    if isinstance(diag, dict) and diag:
+        lines.append("")
+        lines.append("ডায়াগনস্টিক: " + ", ".join(f"{k} {v}" for k, v in diag.items()))
+    elif diag:
+        lines.append("")
+        lines.append(f"ডায়াগনস্টিক: {diag}")
+    lines.append("")
+    lines.append("⚠️ " + _dat_backtest_line(pair))
+    lines.append("এই স্ট্র্যাটেজি এখনো প্রমাণিত নয় — এটা BUY/SELL সিগন্যাল নয়, শুধু বিশ্লেষণ।")
+    return "\n".join(lines)
+
+
+def dat_report(command, pair):
+    """Pair-aware /forecast and /analysis via the DAT check (dat_signals.py).
+
+    Gold with no pair given never reaches here — run_report keeps today's
+    gold chart path for that case. If dat_signals is missing, gold falls back
+    to today's chart; a non-gold pair reports that the DAT check is not
+    available yet instead of sending a misleading gold chart."""
+    from bot import send
+    if _dat_check_pair is None:
+        logger.warning("dat_signals unavailable for %s /%s; falling back", pair, command)
+        if pair in (None, "XAUUSD"):
+            chart_report(command)
+            return
+        raise RuntimeError(f"DAT চেক মডিউল (dat_signals.py) এখনো পাওয়া যায়নি — {pair} এর রিপোর্ট তৈরি করা যায়নি। পরে আবার চেষ্টা করো।")
+    rec = _dat_check_pair(pair)
+    if not isinstance(rec, dict):
+        raise RuntimeError(f"DAT চেক থেকে {pair} এর ফলাফল পাওয়া যায়নি।")
+    send(_dat_text_fallback(command, rec, pair))
+
+
+def run_report(command, pair=None):
     try:
-        if command == "calendar": calendar_report()
-        elif command in ("forecast", "analysis"): chart_report(command)
+        canon = normalize_pair(pair)
+    except ValueError as exc:
+        from bot import send
+        send(f"⚠️ /{command}: {exc}")
+        return
+    try:
+        if command == "calendar": calendar_report(pair=canon)
+        elif command in ("forecast", "analysis"):
+            if canon is None:
+                chart_report(command)  # today's gold forecast/analysis, exactly as-is
+            else:
+                dat_report(command, canon)
         elif command == "weekly": weekly_report()
         else: raise ValueError("Unknown report command")
     except Exception as exc:
@@ -236,4 +404,5 @@ def run_report(command):
 
 if __name__ == "__main__":
     import sys
-    run_report(sys.argv[1] if len(sys.argv) > 1 else "analysis")
+    run_report(sys.argv[1] if len(sys.argv) > 1 else "analysis",
+               sys.argv[2] if len(sys.argv) > 2 else None)
