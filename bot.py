@@ -58,6 +58,7 @@ import requests
 import yfinance as yf
 
 import dat_signals  # DAT 7-pair signals (Part 1) — additional, gold logic untouched
+import sent_journal  # V2.18 Phase 4 item 2: append-only sent journal
 import state_io  # V2.18 Phase 4 item 1: shared atomic writes
 
 SYMBOL = "GC=F"  # Yahoo gold-futures proxy; not broker spot XAU/USD
@@ -97,13 +98,16 @@ UTC = timezone.utc
 BD = timezone(timedelta(hours=6))
 
 
-def send(message, parse_mode=None):
-    if not TOKEN or not CHATS:
-        raise RuntimeError("Missing TELEGRAM_TOKEN or TELEGRAM_CHAT_ID secret")
-    # V2.11: manual reply goes only to the requester; auto runs broadcast.
-    targets = [REPLY_TO] if REPLY_TO else CHATS
-    errors = []
-    for chat_id in targets:
+def _send_to_chats(message, chat_ids, parse_mode=None):
+    """Send *message* to exactly these chats.
+
+    Returns ``(results, errors)``: per-chat "sent"/"failed" and the
+    first error per failed chat. Never raises — callers decide what a
+    failure means (send() raises only when ALL chats failed).
+    """
+    results = {}
+    errors = {}
+    for chat_id in chat_ids:
         try:
             payload = {"chat_id": chat_id, "text": message, "disable_web_page_preview": True}
             if parse_mode:
@@ -116,10 +120,55 @@ def send(message, parse_mode=None):
             response.raise_for_status()
             if not response.json().get("ok"):
                 raise RuntimeError("Telegram API rejected the message")
+            results[chat_id] = "sent"
         except Exception as exc:
-            errors.append(f"{chat_id}: {exc}")
+            results[chat_id] = "failed"
+            errors[chat_id] = str(exc)
+    return results, errors
+
+
+def send(message, parse_mode=None):
+    if not TOKEN or not CHATS:
+        raise RuntimeError("Missing TELEGRAM_TOKEN or TELEGRAM_CHAT_ID secret")
+    # V2.11: manual reply goes only to the requester; auto runs broadcast.
+    targets = [REPLY_TO] if REPLY_TO else CHATS
+    results, errors = _send_to_chats(message, targets, parse_mode)
     if errors and len(errors) == len(targets):
-        raise RuntimeError("Telegram send failed for all chats: " + "; ".join(errors))
+        raise RuntimeError("Telegram send failed for all chats: " + "; ".join(f"{c}: {e}" for c, e in errors.items()))
+
+
+def _json_safe(obj):
+    """Round-trip through JSON so journal payloads are always serialisable."""
+    return json.loads(json.dumps(obj, ensure_ascii=False, default=str))
+
+
+def send_journaled(record_type, dedup_key, message, *, payload=None, parse_mode=None):
+    """Send once per *dedup_key*, journaling per-chat results immediately
+    (V2.18 Phase 4 item 2).
+
+    - Already sent to all target chats (per journal) -> returns
+      ``(record, False)`` and sends nothing.
+    - Otherwise sends only to the chats not yet sent, journals the
+      result (fsync) BEFORE the caller saves state, and returns
+      ``(record, True)`` when at least one chat received it.
+    - Raises RuntimeError when NO chat received it (same contract as
+      send()), after journaling the failure — callers that catch
+      send() errors behave exactly as before.
+    - Never raises for journal problems: a failed append only warns.
+    """
+    if not TOKEN or not CHATS:
+        raise RuntimeError("Missing TELEGRAM_TOKEN or TELEGRAM_CHAT_ID secret")
+    targets = [REPLY_TO] if REPLY_TO else CHATS
+    pending = sent_journal.pending_chats(dedup_key, record_type, targets)
+    if not pending:
+        return sent_journal.latest_record(dedup_key), False
+    results, errors = _send_to_chats(message, pending, parse_mode)
+    record = sent_journal.build_record(record_type, dedup_key, results,
+                                        errors, payload)
+    sent_journal.append_record(record)
+    if not any(v == "sent" for v in results.values()):
+        raise RuntimeError("Telegram send failed for all chats: " + "; ".join(f"{c}: {e}" for c, e in errors.items()))
+    return record, True
 
 
 # ---------------------------------------------------------------------------
@@ -1207,14 +1256,24 @@ def check_price_alerts(state):
         dist = abs(price - level)
         if entry.get("armed", True) and dist <= ALERT_NEAR_POINTS:
             direction = "উপরে" if price >= level else "নিচে"
-            send(
+            # V2.18 Phase 4 item 2: journaled — a crash after the send
+            # no longer re-fires the alert on the next run.
+            send_journaled(
+                "price_alert", f"price_alert:{label}",
                 f"🔔 সোনা {label} {level:.0f}-এর কাছে!\n"
                 f"এখন স্পট: {price:.2f} ({label} থেকে {dist:.2f} {direction})\n"
-                "সিদ্ধান্তপত্রের স্তরগুলো দেখে নিও — ৪ ডিসেম্বর চাকরির প্রতিবেদন, ৯ ডিসেম্বর ফেডের সিদ্ধান্ত।"
+                "সিদ্ধান্তপত্রের স্তরগুলো দেখে নিও — ৪ ডিসেম্বর চাকরির প্রতিবেদন, ৯ ডিসেম্বর ফেডের সিদ্ধান্ত।",
+                payload={"label": label, "level": level, "price": price},
             )
             entry["armed"] = False
         elif not entry.get("armed", True) and dist > ALERT_REARM_POINTS:
             entry["armed"] = True
+            # V2.18 Phase 4 item 2: reset record — the next firing is a
+            # new alert, not a duplicate of the one already journaled.
+            sent_journal.append_record(sent_journal.build_record(
+                "price_alert_rearm", f"price_alert:{label}", {},
+                payload={"label": label, "level": level, "price": price},
+                result="reset"))
 
 
 def is_today_bd(iso_time, today):
@@ -1288,13 +1347,10 @@ def dat_signal_for_pair(pair):
             print(f"DAT manual {pair}: live validation blocked signal — {exc}")
             send(f"⚠️ {bn} ({pair}): সিগন্যাল পাওয়া গেছে কিন্তু live দাম যাচাইয়ে বাতিল হয়েছে। কারণ: {exc}")
             return
-    send(dat_signals.format_dat_signal(sig, pair))
-    dat.setdefault("seen", []).append(seen_key)
-    dat["seen"] = dat["seen"][-100:]
-    today = datetime.now(UTC).astimezone(BD).strftime("%Y-%m-%d")
-    day_key = f"{pair}|{today}"
-    dat.setdefault("day_counts", {})[day_key] = dat.setdefault("day_counts", {}).get(day_key, 0) + 1
-    dat.setdefault("open", []).append({
+    # V2.18 Phase 4 item 2: journaled send — the same dedup key as the
+    # scheduled run, so a manual send blocks a scheduled re-send (and
+    # vice versa) even if this run crashes before save_state.
+    trade = {
         "pair": pair, "side": sig["side"], "pattern": sig["pattern"],
         "entry": sig["entry"], "sl": sig["sl"], "tp1": sig["tp1"],
         "tp2": sig["tp2"], "risk": sig["risk"], "lot": sig["lot"],
@@ -1302,7 +1358,19 @@ def dat_signal_for_pair(pair):
         "dir": 1 if sig["side"] == "BUY" else -1,
         "entry_bar": sig["entry_bar"], "tp1_done": False,
         "r_banked": 0.0,
-    })
+    }
+    _, delivered = send_journaled(
+        "dat_signal", f"dat_signal:{seen_key}",
+        dat_signals.format_dat_signal(sig, pair),
+        payload=_json_safe(trade))
+    if not delivered:
+        send(f"🔎 {bn} ({pair}): এই সেটআপের সিগন্যাল আগেই পাঠানো হয়েছে।")
+    dat.setdefault("seen", []).append(seen_key)
+    dat["seen"] = dat["seen"][-100:]
+    today = datetime.now(UTC).astimezone(BD).strftime("%Y-%m-%d")
+    day_key = f"{pair}|{today}"
+    dat.setdefault("day_counts", {})[day_key] = dat.setdefault("day_counts", {}).get(day_key, 0) + 1
+    dat.setdefault("open", []).append(trade)
     save_state(state)
 
 
@@ -1533,7 +1601,103 @@ def send_daily_report(state, today, signal_count=None):
         f"চলমান: {len(state['open'])}\n"
         "ফলাফল candle-based আনুমানিক হিসাব; broker execution, spread বা slippage অন্তর্ভুক্ত নয়।"
     )
-    send(message)
+    # V2.18 Phase 4 item 2: journaled — a crash after the send no longer
+    # re-sends the same day's report on the next run.
+    send_journaled(
+        "daily_report", f"daily_report:{today}", message,
+        payload={"date": today,
+                 "count": state["count"] if signal_count is None else signal_count})
+
+
+def reconcile_journal(state):
+    """Startup reconciliation (V2.18 Phase 4 item 2).
+
+    Repairs state from the journal when a previous run sent something
+    but crashed before the state save. Repairs only, never deletes:
+    - DAT signal journaled but trade not open/seen -> restore both
+      (skipped when an outcome was already reported for the trade);
+    - gold signal journaled but candle not seen / trade not open ->
+      restore seen key, open trade, count and last_ts;
+    - price alert journaled as sent but still armed -> disarm.
+    Outcome and daily-report repairs are NOT needed here: outcomes are
+    re-derived from candles by update_outcomes (the journal blocks the
+    re-send), and the daily report is re-checked by send_journaled.
+    Never raises — a bad journal only warns.
+    """
+    try:
+        dat = state.get("dat", {})
+        if not isinstance(dat, dict):
+            return
+        closed_dat = set()
+        closed_gold = set()
+        for rec in sent_journal.records_by_type("outcome"):
+            key = rec.get("dedup_key", "")
+            if key.startswith("outcome:gold:"):
+                parts = key[len("outcome:gold:"):].split("|")
+                if len(parts) >= 2:
+                    closed_gold.add((parts[0], parts[1]))
+            elif key.startswith("outcome:"):
+                parts = key[len("outcome:"):].split("|")
+                if len(parts) >= 2:
+                    closed_dat.add((parts[0], parts[1]))
+        for rec in sent_journal.records_by_type("dat_signal"):
+            payload = rec.get("payload") or {}
+            pair, entry_bar = payload.get("pair"), payload.get("entry_bar")
+            if not pair or not entry_bar:
+                continue
+            seen_key = f"{pair}|{entry_bar}|{payload.get('side')}"
+            seen = dat.setdefault("seen", [])
+            if seen_key not in seen:
+                seen.append(seen_key)
+                dat["seen"] = seen[-100:]
+                print(f"WARNING: journal reconcile: restored DAT seen {seen_key}")
+            # Never re-open a trade whose outcome was already reported.
+            if (pair, entry_bar) in closed_dat:
+                continue
+            if not any(t.get("pair") == pair and t.get("entry_bar") == entry_bar
+                       for t in dat.get("open", [])):
+                dat.setdefault("open", []).append(dict(payload))
+                print(f"WARNING: journal reconcile: restored DAT open trade {pair} {payload.get('side')} {payload.get('entry')}")
+        for rec in sent_journal.records_by_type("gold_signal"):
+            payload = rec.get("payload") or {}
+            candle, strategy = payload.get("candle"), payload.get("strategy", "")
+            if not candle:
+                continue
+            seen_key = f"{candle}|{strategy}"
+            seen_candles = state.setdefault("seen_candles", [])
+            if seen_key not in seen_candles and candle not in seen_candles:
+                seen_candles.append(seen_key)
+                state["seen_candles"] = seen_candles[-40:]
+                print(f"WARNING: journal reconcile: restored gold seen {seen_key}")
+            # Never re-open a trade whose outcome was already reported.
+            if (candle, strategy) in closed_gold:
+                continue
+            if not any(t.get("candle") == candle and t.get("strategy") == strategy
+                       for t in state.get("open", [])):
+                state.setdefault("open", []).append(dict(payload))
+                print(f"WARNING: journal reconcile: restored gold open trade {payload.get('side')} {payload.get('entry')}")
+            number = payload.get("number")
+            if isinstance(number, int) and number > state.get("count", 0):
+                state["count"] = number
+            try:
+                rec_time = datetime.fromisoformat(rec["time"])
+                last_ts = state.get("last_ts") or ""
+                old = datetime.fromisoformat(last_ts) if last_ts else None
+                if old is None or rec_time > old:
+                    state["last_ts"] = rec["time"]
+            except (ValueError, KeyError):
+                pass
+        for label, _level in ALERT_LEVELS:
+            latest = sent_journal.latest_record(f"price_alert:{label}")
+            if latest is not None and latest.get("type") == "price_alert" \
+                    and latest.get("result") in ("sent", "partial"):
+                alerts = state.setdefault("price_alerts", {})
+                entry = alerts.setdefault(label, {"armed": True})
+                if entry.get("armed", True):
+                    entry["armed"] = False
+                    print(f"WARNING: journal reconcile: disarmed price alert {label} (already sent)")
+    except Exception as exc:
+        print(f"WARNING: journal reconciliation skipped: {exc}")
 
 
 def main(manual=False):
@@ -1548,13 +1712,22 @@ def main(manual=False):
         state["date"] = today
         state["count"] = 0
 
+    # V2.18 Phase 4 item 2: repair state from the journal when a previous
+    # run sent something but crashed before the state save.
+    reconcile_journal(state)
+
     m15 = market_data("15m", "5d")
     h1 = market_data("1h", "1mo")
     closed_trades = update_outcomes(state, m15)
     # V2.14: report each closed signal automatically (WIN/LOSS/TIMEOUT/AMBIGUOUS).
+    # V2.18 Phase 4 item 2: journaled — a crash after the report no
+    # longer re-sends it on the next run.
     for trade in closed_trades:
         try:
-            send(outcome_report_text(trade))
+            send_journaled(
+                "outcome",
+                f"outcome:gold:{trade.get('candle')}|{trade.get('strategy', '')}|{trade.get('result', '')}|{trade.get('closed', '')}",
+                outcome_report_text(trade), payload=_json_safe(trade))
         except Exception as exc:
             print("Outcome report failed:", exc)
     # V2.14: price alerts near the decision-note levels.
@@ -1568,12 +1741,24 @@ def main(manual=False):
     try:
         for trade in dat_signals.update_dat_outcomes(state):
             try:
-                send(dat_signals.dat_outcome_report_text(trade))
+                send_journaled(
+                    "outcome",
+                    f"outcome:{trade.get('pair')}|{trade.get('entry_bar')}|{trade.get('side')}|{trade.get('result', '')}|{trade.get('closed', '')}",
+                    dat_signals.dat_outcome_report_text(trade),
+                    payload=_json_safe(trade))
             except Exception as exc:
                 print("DAT outcome report failed:", exc)
         for rec in dat_signals.run_dat_check(state):
             try:
-                send(dat_signals.format_dat_signal(rec, rec["pair"]))
+                sig = rec["signal"]
+                pair = rec["pair"]
+                key = f"dat_signal:{pair}|{sig['entry_bar']}|{sig['side']}"
+                trade = next((t for t in state["dat"]["open"]
+                              if t.get("pair") == pair
+                              and t.get("entry_bar") == sig["entry_bar"]), None)
+                send_journaled("dat_signal", key,
+                               dat_signals.format_dat_signal(rec, pair),
+                               payload=_json_safe(trade) if trade else None)
             except Exception as exc:
                 print("DAT signal send failed:", exc)
     except Exception as exc:
@@ -1710,7 +1895,14 @@ def main(manual=False):
         "ক্যান্ডেল: Yahoo GC=F (ফিউচার); দাম: স্পট XAU/USD (gold-api)। "
         "স্কোর জয়ের সম্ভাবনা নয়; আগে demo-তে যাচাই করো।" + ("\n⚠️ ক্যালেন্ডার অনুপলব্ধ: নিউজ ব্ল্যাকআউট যাচাই করা যায়নি।" if calendar_source == "unavailable" else "")
     )
-    send(message)  # Persist count only after Telegram confirms delivery.
+    # V2.18 Phase 4 item 2: journaled — same raise-on-total-failure
+    # contract as send(), so count/open are still only persisted after
+    # Telegram confirms delivery; a crash after the send no longer
+    # re-sends the signal on the next run.
+    send_journaled(
+        "gold_signal",
+        f"gold_signal:{candidate['candle']}|{candidate.get('strategy', 'EMA Pullback')}",
+        message, payload=_json_safe(dict(candidate, number=number)))
     state["count"] = number
     state["last_ts"] = now.isoformat()
     state["last_candle"] = candidate["candle"]
