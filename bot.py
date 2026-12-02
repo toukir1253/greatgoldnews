@@ -461,8 +461,7 @@ def save_state(state):
 def market_data(interval, period):
     frame = yf.download(
         SYMBOL, period=period, interval=interval, progress=False,
-        auto_adjust=False, threads=False
-    )
+        auto_adjust=False, threads=False, timeout=30)
     if frame is None or frame.empty:
         raise RuntimeError(f"No market data returned for {interval}")
     if isinstance(frame.columns, pd.MultiIndex):
@@ -1011,7 +1010,7 @@ def dxy_status():
     for symbol in ("DX-Y.NYB", "UUP", "DX=F", "^DX-Y.NYB"):
         try:
             frame = yf.download(symbol, period="5d", interval="1h", progress=False,
-                                auto_adjust=False, threads=False)
+                                auto_adjust=False, threads=False, timeout=30)
             if frame is None or frame.empty:
                 continue
             if isinstance(frame.columns, pd.MultiIndex):
@@ -1091,7 +1090,7 @@ def spot_quote(timeout=10):
 
 def validate_live_entry(candidate):
     """Fetch a fresh 1-minute quote and reject entries that have drifted."""
-    quote = yf.download(SYMBOL, period="1d", interval="1m", progress=False, auto_adjust=False, threads=False)
+    quote = yf.download(SYMBOL, period="1d", interval="1m", progress=False, auto_adjust=False, threads=False, timeout=30)
     if quote is None or quote.empty:
         raise RuntimeError("No live quote; signal blocked")
     if isinstance(quote.columns, pd.MultiIndex):
@@ -1391,7 +1390,7 @@ def pair_price_command(pair):
     fut_price, fut_age = None, None
     try:
         quote = yf.download(ticker, period="1d", interval="1m", progress=False,
-                            auto_adjust=False, threads=False)
+                            auto_adjust=False, threads=False, timeout=30)
         if quote is not None and not quote.empty:
             if isinstance(quote.columns, pd.MultiIndex):
                 quote.columns = quote.columns.get_level_values(0)
@@ -1405,7 +1404,7 @@ def pair_price_command(pair):
     change_txt = ""
     try:
         daily = yf.download(ticker, period="5d", interval="1d", progress=False,
-                            auto_adjust=False, threads=False)
+                            auto_adjust=False, threads=False, timeout=30)
         if daily is not None and not daily.empty:
             if isinstance(daily.columns, pd.MultiIndex):
                 daily.columns = daily.columns.get_level_values(0)
@@ -1494,7 +1493,7 @@ def price_command(pair=None):
         return
     spot = spot_quote()
     quote = yf.download(SYMBOL, period="1d", interval="1m", progress=False,
-                        auto_adjust=False, threads=False)
+                        auto_adjust=False, threads=False, timeout=30)
     fut_price, fut_age, fut_stamp = None, None, None
     if quote is not None and not quote.empty:
         if isinstance(quote.columns, pd.MultiIndex):
@@ -1510,7 +1509,7 @@ def price_command(pair=None):
     change_txt = ""
     try:
         daily = yf.download(SYMBOL, period="5d", interval="1d", progress=False,
-                            auto_adjust=False, threads=False)
+                            auto_adjust=False, threads=False, timeout=30)
         if daily is not None and not daily.empty:
             if isinstance(daily.columns, pd.MultiIndex):
                 daily.columns = daily.columns.get_level_values(0)
