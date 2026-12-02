@@ -1,3 +1,16 @@
 name = "greatgoldnews"
 main = "index.js"
 compatibility_date = "2026-11-20"
+
+# Phase 5 item 6: atomic dedup lives in the Dedup Durable Object class
+# (exported from index.js). Deploys here go through the Cloudflare API,
+# not wrangler, so this file documents the binding; the API deploy must
+# send the same binding + migration (new_sqlite_classes: ["Dedup"],
+# new_tag: "v1") and keep_bindings: ["secret_text"] for the 4 secrets.
+[[durable_objects.bindings]]
+name = "DEDUP"
+class_name = "Dedup"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Dedup"]
