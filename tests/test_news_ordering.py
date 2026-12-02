@@ -1,1 +1,349 @@
-IiIiVjIuMTggUGhhc2UgNCBpdGVtIDU6IE5ld3MgT3JkZXJpbmcg4oCUIG5ld2VzdC1maXJzdCBoZWFkbGluZXMsIGNhbGVuZGFyCnNvcnRlZCBieSBldmVudCB0aW1lLCBNQVhfSEVBRExJTkVTIG92ZXJmbG93IGtlcHQgZm9yIHRoZSBuZXh0IHJ1biwKc2VuZC10aGVuLXNhdmUgKGZhaWxlZCBzZW5kIHJldHJpZXMpLCBmdXp6eS1kZWR1cCBmYWxzZSBwb3NpdGl2ZXMsCmFuZCBTZW50IEpvdXJuYWwgcmVjb25jaWxpYXRpb24uIiIiCmltcG9ydCBoYXNobGliCmZyb20gZGF0ZXRpbWUgaW1wb3J0IGRhdGV0aW1lLCB0aW1lZGVsdGEsIHRpbWV6b25lCgppbXBvcnQgcHl0ZXN0CgppbXBvcnQgbmV3cwpmcm9tIG5ld3MgaW1wb3J0ICgKICAgIGFscmVhZHlfc2VlbiwKICAgIGdldF9jYWxlbmRhcl9hbGVydHMsCiAgICBnZXRfaGVhZGxpbmVfYWxlcnRzLAogICAgbWFya19jYWxlbmRhcl9zZWVuLAogICAgbWFya19oZWFkbGluZXNfc2VlbiwKICAgIG5ld3NfYmF0Y2hfa2V5LAogICAgbm9ybWFsaXplX3RpdGxlLAopCgpVVEMgPSB0aW1lem9uZS51dGMKTk9XID0gZGF0ZXRpbWUoMjAyNiwgMTIsIDIsIDE1LCAzMCwgdHppbmZvPVVUQykKCgpkZWYgX2ZyZXNoX3N0YXRlKCk6CiAgICAjIE5vbi1lbXB0eSBzZWVkIHNvIHRoZSBmaXJzdC1ydW4gZmxvb2QgZ3VhcmQgZG9lcyBub3Qga2ljayBpbi4KICAgIHJldHVybiB7InByZSI6IFtdLCAibm93IjogW10sICJzZWVuIjogWyJzZWVkIl0sCiAgICAgICAgICAgICJzZWVuX3RpdGxlcyI6IFsic2VlZCB0aXRsZSB0aGF0IGRvZXMgbm90IG1hdGNoIGFueXRoaW5nIl19CgoKZGVmIF9pdGVtKHRpdGxlLCBtaW51dGVzX2FnbywgbGluaz1Ob25lLCBzb3VyY2U9InRlc3QiKToKICAgIHJldHVybiB7CiAgICAgICAgInRpdGxlIjogdGl0bGUsCiAgICAgICAgImxpbmsiOiBsaW5rIG9yIGYiaHR0cHM6Ly9leGFtcGxlLmNvbS97YWJzKGhhc2godGl0bGUpKSAlIDEwXzAwMF8wMDB9IiwKICAgICAgICAiZGVzY3JpcHRpb24iOiAiIiwKICAgICAgICAicHVibGlzaGVkIjogTk9XIC0gdGltZWRlbHRhKG1pbnV0ZXM9bWludXRlc19hZ28pLAogICAgICAgICJzb3VyY2UiOiBzb3VyY2UsCiAgICB9CgoKQHB5dGVzdC5maXh0dXJlKGF1dG91c2U9VHJ1ZSkKZGVmIF9zdHVicyhtb25rZXlwYXRjaCwgdG1wX3BhdGgpOgogICAgbW9ua2V5cGF0Y2guc2V0YXR0cihuZXdzLCAiTkVXU19GRUVEUyIsIFsoInRlc3QiLCAiaHR0cDovL3Rlc3QvZmVlZCIpXSkKICAgIG1vbmtleXBhdGNoLnNldGF0dHIobmV3cywgInRyYW5zbGF0ZV90b19iZW5nYWxpIiwgbGFtYmRhIHQ6IHQpCiAgICBtb25rZXlwYXRjaC5zZXRhdHRyKG5ld3MsICJDQUxFTkRBUl9DQUNIRSIsIHRtcF9wYXRoIC8gIm5ld3NfY2FsZW5kYXJfY2FjaGUuanNvbiIpCiAgICBtb25rZXlwYXRjaC5zZXRhdHRyKG5ld3MsICJTVEFURV9GSUxFIiwgdG1wX3BhdGggLyAibmV3c19zdGF0ZS5qc29uIikKCgpkZWYgX2ZlZWQobW9ua2V5cGF0Y2gsIGl0ZW1zKToKICAgIG1vbmtleXBhdGNoLnNldGF0dHIobmV3cywgImZldGNoX2ZlZWQiLCBsYW1iZGEgc291cmNlLCB1cmw6IGxpc3QoaXRlbXMpKQoKCmRlZiBfYWxlcnRfdGl0bGVzKGFsZXJ0cyk6CiAgICAiIiJIZWFkbGluZSBhbGVydCB0ZXh0cyBjYXJyeSB0aGUgKHN0dWItdHJhbnNsYXRlZCkgdGl0bGUgYWZ0ZXIg8J+TsC4iIiIKICAgIHRpdGxlcyA9IFtdCiAgICBmb3IgdGV4dCBpbiBhbGVydHM6CiAgICAgICAgZm9yIGxpbmUgaW4gdGV4dC5zcGxpdGxpbmVzKCk6CiAgICAgICAgICAgIGlmIGxpbmUuc3RhcnRzd2l0aCgi8J+TsCAiKToKICAgICAgICAgICAgICAgIHRpdGxlcy5hcHBlbmQobGluZVsyOl0uc3RyaXAoKSkKICAgIHJldHVybiB0aXRsZXMKCgojIC0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0gb3JkZXJpbmcKCmRlZiB0ZXN0X2hlYWRsaW5lc19uZXdlc3RfZmlyc3QobW9ua2V5cGF0Y2gpOgogICAgaXRlbXMgPSBbCiAgICAgICAgX2l0ZW0oIkdvbGQgcHJpY2VzIGNsaW1iIDQlIGFzIGRvbGxhciB3ZWFrZW5zIiwgMjUpLAogICAgICAgIF9pdGVtKCJHb2xkIHByaWNlcyBjbGltYiAxJSBhcyBkb2xsYXIgd2Vha2VucyIsIDUpLAogICAgICAgIF9pdGVtKCJHb2xkIHByaWNlcyBjbGltYiAzJSBhcyBkb2xsYXIgd2Vha2VucyIsIDE1KSwKICAgICAgICBfaXRlbSgiR29sZCBwcmljZXMgY2xpbWIgMiUgYXMgZG9sbGFyIHdlYWtlbnMiLCAxMCksCiAgICBdCiAgICBfZmVlZChtb25rZXlwYXRjaCwgaXRlbXMpCiAgICBzdGF0ZSA9IF9mcmVzaF9zdGF0ZSgpCiAgICBhbGVydHMsIHRvX21hcmsgPSBnZXRfaGVhZGxpbmVfYWxlcnRzKHN0YXRlLCBOT1cpCiAgICBhc3NlcnQgX2FsZXJ0X3RpdGxlcyhhbGVydHMpID09IFsKICAgICAgICAiR29sZCBwcmljZXMgY2xpbWIgMSUgYXMgZG9sbGFyIHdlYWtlbnMiLAogICAgICAgICJHb2xkIHByaWNlcyBjbGltYiAyJSBhcyBkb2xsYXIgd2Vha2VucyIsCiAgICAgICAgIkdvbGQgcHJpY2VzIGNsaW1iIDMlIGFzIGRvbGxhciB3ZWFrZW5zIiwKICAgICAgICAiR29sZCBwcmljZXMgY2xpbWIgNCUgYXMgZG9sbGFyIHdlYWtlbnMiLAogICAgXQogICAgIyBDb21wdXRlIG11c3Qgbm90IG11dGF0ZSB0aGUgc3RhdGUgKHNlbmQtdGhlbi1zYXZlOiBtYXJraW5nIGhhcHBlbnMKICAgICMgb25seSBhZnRlciBhIHN1Y2Nlc3NmdWwgc2VuZCkuCiAgICBhc3NlcnQgc3RhdGVbInNlZW4iXSA9PSBbInNlZWQiXQoKCmRlZiB0ZXN0X3NpeF9oZWFkbGluZXNfZmlyc3RfZm91cl9zZW50X3Jlc3Rfa2VwdChtb25rZXlwYXRjaCk6CiAgICBpdGVtcyA9IFsKICAgICAgICBfaXRlbShmIkdvbGQgcHJpY2VzIGNsaW1iIHtufSUgYXMgZG9sbGFyIHdlYWtlbnMiLCA1ICogbikKICAgICAgICBmb3IgbiBpbiAoMSwgMiwgMywgNCwgNSwgNikKICAgIF0KICAgIF9mZWVkKG1vbmtleXBhdGNoLCBpdGVtcykKICAgIHN0YXRlID0gX2ZyZXNoX3N0YXRlKCkKICAgIGFsZXJ0cywgdG9fbWFyayA9IGdldF9oZWFkbGluZV9hbGVydHMoc3RhdGUsIE5PVykKICAgIGFzc2VydCBsZW4oYWxlcnRzKSA9PSA0CiAgICBhc3NlcnQgX2FsZXJ0X3RpdGxlcyhhbGVydHMpID09IFsKICAgICAgICAiR29sZCBwcmljZXMgY2xpbWIgMSUgYXMgZG9sbGFyIHdlYWtlbnMiLAogICAgICAgICJHb2xkIHByaWNlcyBjbGltYiAyJSBhcyBkb2xsYXIgd2Vha2VucyIsCiAgICAgICAgIkdvbGQgcHJpY2VzIGNsaW1iIDMlIGFzIGRvbGxhciB3ZWFrZW5zIiwKICAgICAgICAiR29sZCBwcmljZXMgY2xpbWIgNCUgYXMgZG9sbGFyIHdlYWtlbnMiLAogICAgXQogICAgIyBPbmx5IHRoZSA0IHNlbnQgaXRlbXMgYXJlIG1hcmtlZDsgdGhlIDV0aCBhbmQgNnRoIGFyZSBrZXB0LgogICAgbWFya19oZWFkbGluZXNfc2VlbihzdGF0ZSwgdG9fbWFyaykKICAgIGFzc2VydCBsZW4oc3RhdGVbInNlZW4iXSkgPT0gMSArIDQKICAgIGtlcHQgPSBbaXQgZm9yIGl0IGluIGl0ZW1zIGlmIGl0WyJ0aXRsZSJdLmVuZHN3aXRoKCgiNSUgYXMgZG9sbGFyIHdlYWtlbnMiLAogICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICI2JSBhcyBkb2xsYXIgd2Vha2VucyIpKV0KICAgIGZvciBpdGVtIGluIGtlcHQ6CiAgICAgICAgYXNzZXJ0IG5vdCBhbHJlYWR5X3NlZW4oaXRlbSwgc3RhdGUpCiAgICAjIE5leHQgcnVuOiB0aGUgcmVtYWluaW5nIHR3byBhcmUgYWxlcnRlZCwgdGhlIGZpcnN0IGZvdXIgYXJlIG5vdC4KICAgIGFsZXJ0czIsIHRvX21hcmsyID0gZ2V0X2hlYWRsaW5lX2FsZXJ0cyhzdGF0ZSwgTk9XKQogICAgYXNzZXJ0IF9hbGVydF90aXRsZXMoYWxlcnRzMikgPT0gWwogICAgICAgICJHb2xkIHByaWNlcyBjbGltYiA1JSBhcyBkb2xsYXIgd2Vha2VucyIsCiAgICAgICAgIkdvbGQgcHJpY2VzIGNsaW1iIDYlIGFzIGRvbGxhciB3ZWFrZW5zIiwKICAgIF0KICAgIG1hcmtfaGVhZGxpbmVzX3NlZW4oc3RhdGUsIHRvX21hcmsyKQogICAgYXNzZXJ0IGFsbChhbHJlYWR5X3NlZW4oaXQsIHN0YXRlKSBmb3IgaXQgaW4gaXRlbXMpCgoKZGVmIHRlc3RfZmlyc3RfcnVuX2Zsb29kX2d1YXJkX21hcmtzX3dpdGhvdXRfc2VuZGluZyhtb25rZXlwYXRjaCk6CiAgICBpdGVtcyA9IFtfaXRlbSgiR29sZCBwcmljZXMgY2xpbWIgMSUgYXMgZG9sbGFyIHdlYWtlbnMiLCA1KV0KICAgIF9mZWVkKG1vbmtleXBhdGNoLCBpdGVtcykKICAgIHN0YXRlID0geyJwcmUiOiBbXSwgIm5vdyI6IFtdLCAic2VlbiI6IFtdLCAic2Vlbl90aXRsZXMiOiBbXX0KICAgIGFsZXJ0cywgdG9fbWFyayA9IGdldF9oZWFkbGluZV9hbGVydHMoc3RhdGUsIE5PVykKICAgIGFzc2VydCBhbGVydHMgPT0gW10KICAgIGFzc2VydCBsZW4odG9fbWFyaykgPT0gMQogICAgbWFya19oZWFkbGluZXNfc2VlbihzdGF0ZSwgdG9fbWFyaykKICAgIGFzc2VydCBhbHJlYWR5X3NlZW4oaXRlbXNbMF0sIHN0YXRlKQoKCiMgLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLSBjYWxlbmRhcgoKY2xhc3MgX1Jlc3A6CiAgICBkZWYgX19pbml0X18oc2VsZiwgcGF5bG9hZCk6CiAgICAgICAgc2VsZi5fcGF5bG9hZCA9IHBheWxvYWQKCiAgICBkZWYgcmFpc2VfZm9yX3N0YXR1cyhzZWxmKToKICAgICAgICBwYXNzCgogICAgZGVmIGpzb24oc2VsZik6CiAgICAgICAgcmV0dXJuIHNlbGYuX3BheWxvYWQKCgpkZWYgX2NhbF9ldmVudHMobW9ua2V5cGF0Y2gsIGV2ZW50cyk6CiAgICBtb25rZXlwYXRjaC5zZXRhdHRyKG5ld3MucmVxdWVzdHMsICJnZXQiLAogICAgICAgICAgICAgICAgICAgICAgICBsYW1iZGEgKmEsICoqazogX1Jlc3AoZXZlbnRzKSkKCgpkZWYgX2V2ZW50KHRpdGxlLCBtaW51dGVzX2Zyb21fbm93KToKICAgIHJldHVybiB7ImNvdW50cnkiOiAiVVNEIiwgImltcGFjdCI6ICJIaWdoIiwgInRpdGxlIjogdGl0bGUsCiAgICAgICAgICAgICJkYXRlIjogKE5PVyArIHRpbWVkZWx0YShtaW51dGVzPW1pbnV0ZXNfZnJvbV9ub3cpKS5pc29mb3JtYXQoKSwKICAgICAgICAgICAgImZvcmVjYXN0IjogIjEuMCIsICJwcmV2aW91cyI6ICIwLjkifQoKCmRlZiB0ZXN0X2NhbGVuZGFyX3NvcnRlZF9ieV9ldmVudF90aW1lKG1vbmtleXBhdGNoKToKICAgIGV2ZW50cyA9IFsKICAgICAgICBfZXZlbnQoIkV2ZW50IGxhdGUiLCA1MCksCiAgICAgICAgX2V2ZW50KCJFdmVudCBub3ciLCAtNSksCiAgICAgICAgX2V2ZW50KCJFdmVudCBlYXJseSIsIDEwKSwKICAgICAgICBfZXZlbnQoIkV2ZW50IG1pZCIsIDMwKSwKICAgICAgICBfZXZlbnQoIkV2ZW50IHRvbyBmYXIiLCAxMjApLCAgIyBvdXRzaWRlIFdBUk5fTUlOVVRFUyAoNjApCiAgICBdCiAgICBfY2FsX2V2ZW50cyhtb25rZXlwYXRjaCwgZXZlbnRzKQogICAgc3RhdGUgPSBfZnJlc2hfc3RhdGUoKQogICAgYWxlcnRzLCB0b19tYXJrID0gZ2V0X2NhbGVuZGFyX2FsZXJ0cyhzdGF0ZSwgTk9XKQogICAgdGl0bGVzID0gW2xpbmUgZm9yIHRleHQgaW4gYWxlcnRzIGZvciBsaW5lIGluIHRleHQuc3BsaXRsaW5lcygpCiAgICAgICAgICAgICAgaWYgbGluZS5zdGFydHN3aXRoKCLgppbgpqzgprA6ICIpXQogICAgYXNzZXJ0IHRpdGxlcyA9PSBbIuCmluCmrOCmsDogRXZlbnQgbm93IiwgIuCmluCmrOCmsDogRXZlbnQgZWFybHkiLAogICAgICAgICAgICAgICAgICAgICAgIuCmluCmrOCmsDogRXZlbnQgbWlkIiwgIuCmluCmrOCmsDogRXZlbnQgbGF0ZSJdCiAgICBhc3NlcnQgc3RhdGVbInByZSJdID09IFtdIGFuZCBzdGF0ZVsibm93Il0gPT0gW10gICMgbm90IG1hcmtlZCB5ZXQKICAgIG1hcmtfY2FsZW5kYXJfc2VlbihzdGF0ZSwgdG9fbWFyaykKICAgIGFzc2VydCBsZW4odG9fbWFya1sicHJlIl0pID09IDQgYW5kIGxlbih0b19tYXJrWyJub3ciXSkgPT0gMQoKCmRlZiB0ZXN0X2NhbGVuZGFyX3VuYXZhaWxhYmxlX3JldHVybnNfZW1wdHkobW9ua2V5cGF0Y2gpOgogICAgbW9ua2V5cGF0Y2guc2V0YXR0cihuZXdzLnJlcXVlc3RzLCAiZ2V0IiwKICAgICAgICAgICAgICAgICAgICAgICAgbGFtYmRhICphLCAqKms6IChfIGZvciBfIGluICgpKS50aHJvdyhSdW50aW1lRXJyb3IoImRvd24iKSkpCiAgICBhbGVydHMsIHRvX21hcmsgPSBnZXRfY2FsZW5kYXJfYWxlcnRzKF9mcmVzaF9zdGF0ZSgpLCBOT1cpCiAgICBhc3NlcnQgYWxlcnRzID09IFtdIGFuZCB0b19tYXJrID09IHsicHJlIjogW10sICJub3ciOiBbXX0KCgpkZWYgdGVzdF9tYXJrX2NhbGVuZGFyX3NlZW5faWRlbXBvdGVudCgpOgogICAgc3RhdGUgPSBfZnJlc2hfc3RhdGUoKQogICAgbWFya19jYWxlbmRhcl9zZWVuKHN0YXRlLCB7InByZSI6IFsiYSIsICJiIl0sICJub3ciOiBbImIiXX0pCiAgICBtYXJrX2NhbGVuZGFyX3NlZW4oc3RhdGUsIHsicHJlIjogWyJhIiwgImIiXSwgIm5vdyI6IFsiYiJdfSkKICAgIGFzc2VydCBzdGF0ZVsicHJlIl0gPT0gWyJhIiwgImIiXSBhbmQgc3RhdGVbIm5vdyJdID09IFsiYiJdCgoKIyAtLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tIGR1cGxpY2F0ZSAvIGRpc3RpbmN0CgpESVNUSU5DVF9QQUlSUyA9IFsKICAgICMgKGFscmVhZHktc2VlbiB0aXRsZSwgbmV3IHRpdGxlKSDigJQgZGlzdGluY3Qgc3RvcmllcywgbXVzdCBOT1QgYmUgZHJvcHBlZC4KICAgICgiVVMgQ1BJIGRhdGEgc2hvd3MgaW5mbGF0aW9uIGNvb2xpbmcgaW4gT2N0b2JlciIsCiAgICAgIlVTIENQSSBkYXRhIHNob3dzIGluZmxhdGlvbiBjb29saW5nIGluIE5vdmVtYmVyIiksCiAgICAoIkZlZCBob2xkcyByYXRlcyBzdGVhZHksIHNpZ25hbHMgb25lIGN1dCBuZXh0IHllYXIiLAogICAgICJGZWQgaG9sZHMgcmF0ZXMgc3RlYWR5LCBzaWduYWxzIHR3byBjdXRzIG5leHQgeWVhciIpLAogICAgKCJEb2xsYXIgaW5kZXggZmFsbHMgMC41JSBhZnRlciB3ZWFrIGpvYnMgZGF0YSIsCiAgICAgIkRvbGxhciBpbmRleCBmYWxscyAwLjYlIGFmdGVyIHdlYWsgam9icyBkYXRhIiksCiAgICAoIlVTIENQSSByaXNlcyAzLjElIGluIE9jdG9iZXIsIGJlbG93IGZvcmVjYXN0cyIsCiAgICAgIlVTIENQSSByaXNlcyAzLjIlIGluIE5vdmVtYmVyLCBhYm92ZSBmb3JlY2FzdHMiKSwKICAgICgiVVMgbm9uZmFybSBwYXlyb2xscyByaXNlIDE1MCwwMDAgaW4gT2N0b2JlciIsCiAgICAgIlVTIG5vbmZhcm0gcGF5cm9sbHMgcmlzZSAyMDAsMDAwIGluIE5vdmVtYmVyIiksCl0KCkRVUExJQ0FURV9QQUlSUyA9IFsKICAgICMgKGFscmVhZHktc2VlbiB0aXRsZSwgbmV3IHRpdGxlKSDigJQgc2FtZSBzdG9yeSwgbXVzdCBiZSBkcm9wcGVkLgogICAgKCJHb2xkIHByaWNlcyBjbGltYiBhcyBkb2xsYXIgd2Vha2VucyIsCiAgICAgIkdvbGQgcHJpY2VzIGNsaW1iIGFzIGRvbGxhciB3ZWFrZW5zIC0gUmV1dGVycyIpLAogICAgKCJHb2xkIGhpdHMgcmVjb3JkIGhpZ2ggYWJvdmUgJDMsNzAwIiwKICAgICAiR29sZCBoaXRzIHJlY29yZCBoaWdoIGFib3ZlICQzNzAwIiksCl0KCgpAcHl0ZXN0Lm1hcmsucGFyYW1ldHJpemUoInNlZW5fdGl0bGUsbmV3X3RpdGxlIiwgRElTVElOQ1RfUEFJUlMpCmRlZiB0ZXN0X2Rpc3RpbmN0X25ld3Nfbm90X2Ryb3BwZWQoc2Vlbl90aXRsZSwgbmV3X3RpdGxlKToKICAgIHN0YXRlID0gX2ZyZXNoX3N0YXRlKCkKICAgIHN0YXRlWyJzZWVuX3RpdGxlcyJdID0gW25vcm1hbGl6ZV90aXRsZShzZWVuX3RpdGxlKV0KICAgIGFzc2VydCBub3QgYWxyZWFkeV9zZWVuKF9pdGVtKG5ld190aXRsZSwgNSksIHN0YXRlKQoKCkBweXRlc3QubWFyay5wYXJhbWV0cml6ZSgic2Vlbl90aXRsZSxuZXdfdGl0bGUiLCBEVVBMSUNBVEVfUEFJUlMpCmRlZiB0ZXN0X3RydWVfZHVwbGljYXRlc19kcm9wcGVkKHNlZW5fdGl0bGUsIG5ld190aXRsZSk6CiAgICBzdGF0ZSA9IF9mcmVzaF9zdGF0ZSgpCiAgICBzdGF0ZVsic2Vlbl90aXRsZXMiXSA9IFtub3JtYWxpemVfdGl0bGUoc2Vlbl90aXRsZSldCiAgICBhc3NlcnQgYWxyZWFkeV9zZWVuKF9pdGVtKG5ld190aXRsZSwgNSksIHN0YXRlKQoKCmRlZiB0ZXN0X2V4YWN0X2xpbmtfZHVwbGljYXRlX2Ryb3BwZWQoKToKICAgIHN0YXRlID0gX2ZyZXNoX3N0YXRlKCkKICAgIGl0ZW0gPSBfaXRlbSgiR29sZCBwcmljZXMgY2xpbWIgMSUgYXMgZG9sbGFyIHdlYWtlbnMiLCA1LAogICAgICAgICAgICAgICAgIGxpbms9Imh0dHBzOi8vZXhhbXBsZS5jb20vZ29sZC0xIikKICAgIGlkZW50aXR5ID0gaGFzaGxpYi5zaGEyNTYoCiAgICAgICAgKCJodHRwczovL2V4YW1wbGUuY29tL2dvbGQtMSIpLmVuY29kZSgidXRmLTgiKSkuaGV4ZGlnZXN0KClbOjIwXQogICAgc3RhdGVbInNlZW4iXSA9IFtpZGVudGl0eV0KICAgIGFzc2VydCBhbHJlYWR5X3NlZW4oaXRlbSwgc3RhdGUpCgoKZGVmIHRlc3RfbWFya19oZWFkbGluZXNfc2Vlbl9pZGVtcG90ZW50KCk6CiAgICBzdGF0ZSA9IF9mcmVzaF9zdGF0ZSgpCiAgICBpdGVtID0gX2l0ZW0oIkdvbGQgcHJpY2VzIGNsaW1iIDElIGFzIGRvbGxhciB3ZWFrZW5zIiwgNSkKICAgIG1hcmtfaGVhZGxpbmVzX3NlZW4oc3RhdGUsIFtpdGVtXSkKICAgIG1hcmtfaGVhZGxpbmVzX3NlZW4oc3RhdGUsIFtpdGVtXSkKICAgIGFzc2VydCBsZW4oc3RhdGVbInNlZW4iXSkgPT0gMiAgIyBzZWVkICsgb25lCgoKZGVmIHRlc3RfbmV3c19iYXRjaF9rZXlfc3RhYmxlX2FuZF9kaXN0aW5jdCgpOgogICAgYXNzZXJ0IG5ld3NfYmF0Y2hfa2V5KFsiYSIsICJiIl0pID09IG5ld3NfYmF0Y2hfa2V5KFsiYSIsICJiIl0pCiAgICBhc3NlcnQgbmV3c19iYXRjaF9rZXkoWyJhIiwgImIiXSkgIT0gbmV3c19iYXRjaF9rZXkoWyJhIiwgImMiXSkKCgojIC0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0gc2VuZCBmYWlsdXJlIC8gY3Jhc2ggLyBtYWluCgpkZWYgX21haW5fc3RhdGUoKToKICAgIHMgPSBfZnJlc2hfc3RhdGUoKQogICAgcy51cGRhdGUoeyJsYXN0X3N0YXR1cyI6ICIiLCAibGFzdF9jYWxlbmRhcl9kYXRlIjogIiIsCiAgICAgICAgICAgICAgImxhc3RfZm9yZWNhc3RfZGF0ZSI6ICIiLCAibGFzdF9hbmFseXNpc19kYXRlIjogIiIsCiAgICAgICAgICAgICAgImxhc3Rfd2Vla2x5X2ZvcmVjYXN0IjogIiJ9KQogICAgcmV0dXJuIHMKCgpkZWYgX21haW5fc3R1YnMobW9ua2V5cGF0Y2gsIHRtcF9wYXRoLCBzZW5kX2ltcGwsIGpvdXJuYWxfaW1wbCk6CiAgICBtb25rZXlwYXRjaC5zZXRhdHRyKG5ld3MsICJsb2FkX3N0YXRlIiwgX21haW5fc3RhdGUpCiAgICBtb25rZXlwYXRjaC5zZXRhdHRyKG5ld3MsICJzZW5kIiwgc2VuZF9pbXBsKQogICAgbW9ua2V5cGF0Y2guc2V0YXR0cihuZXdzLCAic2VuZF9qb3VybmFsZWQiLCBqb3VybmFsX2ltcGwpCiAgICBtb25rZXlwYXRjaC5zZXRhdHRyKG5ld3MsICJtYXJrZXRfc3RhdHVzIiwgbGFtYmRhOiAiU1RBVFVTIikKICAgIG1vbmtleXBhdGNoLnNldGF0dHIobmV3cywgImNhbGVuZGFyX3JlcG9ydCIsIGxhbWJkYTogTm9uZSkKICAgIG1vbmtleXBhdGNoLnNldGF0dHIobmV3cywgImNoYXJ0X3JlcG9ydCIsIGxhbWJkYSBjbWQ6IE5vbmUpCiAgICBtb25rZXlwYXRjaC5zZXRhdHRyKG5ld3MsICJ3ZWVrbHlfcmVwb3J0IiwgbGFtYmRhOiBOb25lKQoKCmRlZiB0ZXN0X3NlbmRfZmFpbHVyZV9tYXJrc19ub3RoaW5nX2FuZF9zYXZlc19ub3RoaW5nKG1vbmtleXBhdGNoLCB0bXBfcGF0aCk6CiAgICBpdGVtcyA9IFtfaXRlbSgiR29sZCBwcmljZXMgY2xpbWIgMSUgYXMgZG9sbGFyIHdlYWtlbnMiLCA1KSwKICAgICAgICAgICAgIF9pdGVtKCJHb2xkIHByaWNlcyBjbGltYiAyJSBhcyBkb2xsYXIgd2Vha2VucyIsIDEwKV0KICAgIF9mZWVkKG1vbmtleXBhdGNoLCBpdGVtcykKICAgIF9jYWxfZXZlbnRzKG1vbmtleXBhdGNoLCBbX2V2ZW50KCJFdmVudCBlYXJseSIsIDEwKV0pCiAgICBzZW50ID0gW10KICAgIF9tYWluX3N0dWJzKG1vbmtleXBhdGNoLCB0bXBfcGF0aCwKICAgICAgICAgICAgICAgIGxhbWJkYSBtc2c6IChfIGZvciBfIGluICgpKS50aHJvdyhSdW50aW1lRXJyb3IoInRlbGVncmFtIGRvd24iKSksCiAgICAgICAgICAgICAgICBsYW1iZGEgKmEsICoqazogc2VudC5hcHBlbmQoYSkpCiAgICB3aXRoIHB5dGVzdC5yYWlzZXMoUnVudGltZUVycm9yKToKICAgICAgICBuZXdzLm1haW4oKQogICAgIyBOb3RoaW5nIHdhcyBzYXZlZDogdGhlIG5leHQgcnVuIG11c3QgcmV0cnkgZXZlcnl0aGluZy4KICAgIGFzc2VydCBub3QgKHRtcF9wYXRoIC8gIm5ld3Nfc3RhdGUuanNvbiIpLmV4aXN0cygpCiAgICBhc3NlcnQgc2VudCA9PSBbXQoKCmRlZiB0ZXN0X21haW5fc3VjY2Vzc19tYXJrc19hbmRfc2F2ZXMobW9ua2V5cGF0Y2gsIHRtcF9wYXRoKToKICAgIGl0ZW1zID0gW19pdGVtKCJHb2xkIHByaWNlcyBjbGltYiAxJSBhcyBkb2xsYXIgd2Vha2VucyIsIDUpXQogICAgX2ZlZWQobW9ua2V5cGF0Y2gsIGl0ZW1zKQogICAgX2NhbF9ldmVudHMobW9ua2V5cGF0Y2gsIFtfZXZlbnQoIkV2ZW50IGVhcmx5IiwgMTApXSkKICAgIHNlbnQsIGpvdXJuYWxlZCA9IFtdLCBbXQogICAgX21haW5fc3R1YnMobW9ua2V5cGF0Y2gsIHRtcF9wYXRoLAogICAgICAgICAgICAgICAgbGFtYmRhIG1zZzogc2VudC5hcHBlbmQobXNnKSwKICAgICAgICAgICAgICAgIGxhbWJkYSAqYSwgKiprOiBqb3VybmFsZWQuYXBwZW5kKGEpKQogICAgbmV3cy5tYWluKCkKICAgIHN0YXRlX2ZpbGUgPSB0bXBfcGF0aCAvICJuZXdzX3N0YXRlLmpzb24iCiAgICBhc3NlcnQgc3RhdGVfZmlsZS5leGlzdHMoKQogICAgaW1wb3J0IGpzb24KICAgIHNhdmVkID0ganNvbi5sb2FkcyhzdGF0ZV9maWxlLnJlYWRfdGV4dChlbmNvZGluZz0idXRmLTgiKSkKICAgIGFzc2VydCBsZW4oc2F2ZWRbInNlZW4iXSkgPT0gMiAgIyBzZWVkICsgdGhlIG9uZSBoZWFkbGluZQogICAgYXNzZXJ0IGxlbihzYXZlZFsicHJlIl0pID09IDEgICAjIHRoZSBjYWxlbmRhciBldmVudAogICAgYXNzZXJ0IGxlbihzZW50KSA9PSAxIGFuZCBsZW4oam91cm5hbGVkKSA9PSAxCgoKZGVmIHRlc3RfY3Jhc2hfYWZ0ZXJfc2VuZF9iZWZvcmVfc2F2ZV9qb3VybmFsX3JlY29uY2lsZXMobW9ua2V5cGF0Y2gsIHRtcF9wYXRoKToKICAgICIiIlJ1biAxOiBzZW5kICsgam91cm5hbCwgdGhlbiBjcmFzaCBiZWZvcmUgbWFya2luZy9zYXZpbmcuCiAgICBSdW4gMjogc2FtZSBoZWFkbGluZXMgcmUtZGVyaXZlZCwgam91cm5hbCBibG9ja3MgdGhlIHJlLXNlbmQsCiAgICBhbmQgdGhlIHN0YXRlIHN0aWxsIGNhdGNoZXMgdXAgKG1hcmtlZCBzZWVuKS4iIiIKICAgIGltcG9ydCBib3QKICAgIGltcG9ydCBzZW50X2pvdXJuYWwKICAgIGpvdXJuYWxfcGF0aCA9IHRtcF9wYXRoIC8gInNlbnRfam91cm5hbC5qc29ubCIKICAgIG1vbmtleXBhdGNoLnNldGF0dHIoc2VudF9qb3VybmFsLCAiSk9VUk5BTF9GSUxFIiwgam91cm5hbF9wYXRoKQogICAgbW9ua2V5cGF0Y2guc2V0YXR0cihib3QsICJUT0tFTiIsICJ0ZXN0LXRva2VuIikKICAgIG1vbmtleXBhdGNoLnNldGF0dHIoYm90LCAiQ0hBVFMiLCBbIjExMSJdKQogICAgc2VudF9tZXNzYWdlcyA9IFtdCgogICAgZGVmIF9mYWtlX3NlbmQobXNnLCBjaGF0cywgcGFyc2VfbW9kZT1Ob25lKToKICAgICAgICBzZW50X21lc3NhZ2VzLmFwcGVuZChtc2cpCiAgICAgICAgcmV0dXJuIHtjOiAic2VudCIgZm9yIGMgaW4gY2hhdHN9LCB7fQoKICAgIG1vbmtleXBhdGNoLnNldGF0dHIoYm90LCAiX3NlbmRfdG9fY2hhdHMiLCBfZmFrZV9zZW5kKQogICAgbW9ua2V5cGF0Y2guc2V0YXR0cihzZW50X2pvdXJuYWwsICJNQVhfSk9VUk5BTF9SRUNPUkRTIiwgNTAwMCkKICAgIGl0ZW1zID0gW19pdGVtKGYiR29sZCBwcmljZXMgY2xpbWIge259JSBhcyBkb2xsYXIgd2Vha2VucyIsIDUgKiBuKQogICAgICAgICAgICAgZm9yIG4gaW4gKDEsIDIsIDMsIDQpXQogICAgX2ZlZWQobW9ua2V5cGF0Y2gsIGl0ZW1zKQoKICAgIGRlZiBoZWFkbGluZV9ibG9jayhzdGF0ZSk6CiAgICAgICAgYWxlcnRzLCB0b19tYXJrID0gZ2V0X2hlYWRsaW5lX2FsZXJ0cyhzdGF0ZSwgTk9XKQogICAgICAgIGlmIGFsZXJ0czoKICAgICAgICAgICAgbmV3cy5zZW5kX2pvdXJuYWxlZCgibmV3cyIsIG5ld3NfYmF0Y2hfa2V5KGFsZXJ0cyksCiAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIlxuXG4iLmpvaW4oYWxlcnRzKSwgcGFyc2VfbW9kZT0iSFRNTCIpCiAgICAgICAgICAgICMgQ3Jhc2ggaGVyZSBvbiBydW4gMTogbWFyayArIHNhdmUgbmV2ZXIgaGFwcGVuLgogICAgICAgICAgICBpZiBoZWFkbGluZV9ibG9jay5jcmFzaDoKICAgICAgICAgICAgICAgIHJhaXNlIFJ1bnRpbWVFcnJvcigic2ltdWxhdGVkIGNyYXNoIikKICAgICAgICAgICAgbWFya19oZWFkbGluZXNfc2VlbihzdGF0ZSwgdG9fbWFyaykKICAgICAgICByZXR1cm4gYWxlcnRzCgogICAgaGVhZGxpbmVfYmxvY2suY3Jhc2ggPSBUcnVlCiAgICBzdGF0ZTEgPSBfZnJlc2hfc3RhdGUoKQogICAgd2l0aCBweXRlc3QucmFpc2VzKFJ1bnRpbWVFcnJvciwgbWF0Y2g9InNpbXVsYXRlZCBjcmFzaCIpOgogICAgICAgIGhlYWRsaW5lX2Jsb2NrKHN0YXRlMSkKICAgIGFzc2VydCBsZW4oc2VudF9tZXNzYWdlcykgPT0gMQogICAgYXNzZXJ0IHN0YXRlMVsic2VlbiJdID09IFsic2VlZCJdICAjIHVubWFya2VkOiB0aGUgY3Jhc2ggbG9zdCBpdAoKICAgIGhlYWRsaW5lX2Jsb2NrLmNyYXNoID0gRmFsc2UKICAgIHN0YXRlMiA9IF9mcmVzaF9zdGF0ZSgpICAjIGZyZXNoIGxvYWQ6IG5vdGhpbmcgd2FzIHNhdmVkIGluIHJ1biAxCiAgICBhbGVydHMyID0gaGVhZGxpbmVfYmxvY2soc3RhdGUyKQogICAgYXNzZXJ0IGxlbihhbGVydHMyKSA9PSA0ICAjIHJlLWRlcml2ZWQgKG5vdCBzZWVuIHlldCkKICAgIGFzc2VydCBsZW4oc2VudF9tZXNzYWdlcykgPT0gMSAgIyBqb3VybmFsIGJsb2NrZWQgdGhlIHJlLXNlbmQKICAgIGFzc2VydCBsZW4oc3RhdGUyWyJzZWVuIl0pID09IDEgKyA0ICAjIHN0YXRlIGNhdWdodCB1cCBhbnl3YXkKICAgIGFzc2VydCBhbGwoYWxyZWFkeV9zZWVuKGl0LCBzdGF0ZTIpIGZvciBpdCBpbiBpdGVtcykK
+"""V2.18 Phase 4 item 5: News Ordering — newest-first headlines, calendar
+sorted by event time, MAX_HEADLINES overflow kept for the next run,
+send-then-save (failed send retries), fuzzy-dedup false positives,
+and Sent Journal reconciliation."""
+import hashlib
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import news
+from news import (
+    already_seen,
+    get_calendar_alerts,
+    get_headline_alerts,
+    mark_calendar_seen,
+    mark_headlines_seen,
+    news_batch_key,
+    normalize_title,
+)
+
+UTC = timezone.utc
+NOW = datetime(2026, 12, 2, 15, 30, tzinfo=UTC)
+
+
+def _fresh_state():
+    # Non-empty seed so the first-run flood guard does not kick in.
+    return {"pre": [], "now": [], "seen": ["seed"],
+            "seen_titles": ["seed title that does not match anything"]}
+
+
+def _item(title, minutes_ago, link=None, source="test"):
+    return {
+        "title": title,
+        "link": link or f"https://example.com/{abs(hash(title)) % 10_000_000}",
+        "description": "",
+        "published": NOW - timedelta(minutes=minutes_ago),
+        "source": source,
+    }
+
+
+@pytest.fixture(autouse=True)
+def _stubs(monkeypatch, tmp_path):
+    monkeypatch.setattr(news, "NEWS_FEEDS", [("test", "http://test/feed")])
+    monkeypatch.setattr(news, "translate_to_bengali", lambda t: t)
+    monkeypatch.setattr(news, "CALENDAR_CACHE", tmp_path / "news_calendar_cache.json")
+    monkeypatch.setattr(news, "STATE_FILE", tmp_path / "news_state.json")
+
+
+def _feed(monkeypatch, items):
+    monkeypatch.setattr(news, "fetch_feed", lambda source, url: list(items))
+
+
+def _alert_titles(alerts):
+    """Headline alert texts carry the (stub-translated) title after 📰."""
+    titles = []
+    for text in alerts:
+        for line in text.splitlines():
+            if line.startswith("📰 "):
+                titles.append(line[2:].strip())
+    return titles
+
+
+# ---------------------------------------------------------------- ordering
+
+def test_headlines_newest_first(monkeypatch):
+    items = [
+        _item("Gold prices climb 4% as dollar weakens", 25),
+        _item("Gold prices climb 1% as dollar weakens", 5),
+        _item("Gold prices climb 3% as dollar weakens", 15),
+        _item("Gold prices climb 2% as dollar weakens", 10),
+    ]
+    _feed(monkeypatch, items)
+    state = _fresh_state()
+    alerts, to_mark = get_headline_alerts(state, NOW)
+    assert _alert_titles(alerts) == [
+        "Gold prices climb 1% as dollar weakens",
+        "Gold prices climb 2% as dollar weakens",
+        "Gold prices climb 3% as dollar weakens",
+        "Gold prices climb 4% as dollar weakens",
+    ]
+    # Compute must not mutate the state (send-then-save: marking happens
+    # only after a successful send).
+    assert state["seen"] == ["seed"]
+
+
+def test_six_headlines_first_four_sent_rest_kept(monkeypatch):
+    items = [
+        _item(f"Gold prices climb {n}% as dollar weakens", 5 * n)
+        for n in (1, 2, 3, 4, 5, 6)
+    ]
+    _feed(monkeypatch, items)
+    state = _fresh_state()
+    alerts, to_mark = get_headline_alerts(state, NOW)
+    assert len(alerts) == 4
+    assert _alert_titles(alerts) == [
+        "Gold prices climb 1% as dollar weakens",
+        "Gold prices climb 2% as dollar weakens",
+        "Gold prices climb 3% as dollar weakens",
+        "Gold prices climb 4% as dollar weakens",
+    ]
+    # Only the 4 sent items are marked; the 5th and 6th are kept.
+    mark_headlines_seen(state, to_mark)
+    assert len(state["seen"]) == 1 + 4
+    kept = [it for it in items if it["title"].endswith(("5% as dollar weakens",
+                                                        "6% as dollar weakens"))]
+    for item in kept:
+        assert not already_seen(item, state)
+    # Next run: the remaining two are alerted, the first four are not.
+    alerts2, to_mark2 = get_headline_alerts(state, NOW)
+    assert _alert_titles(alerts2) == [
+        "Gold prices climb 5% as dollar weakens",
+        "Gold prices climb 6% as dollar weakens",
+    ]
+    mark_headlines_seen(state, to_mark2)
+    assert all(already_seen(it, state) for it in items)
+
+
+def test_first_run_flood_guard_marks_without_sending(monkeypatch):
+    items = [_item("Gold prices climb 1% as dollar weakens", 5)]
+    _feed(monkeypatch, items)
+    state = {"pre": [], "now": [], "seen": [], "seen_titles": []}
+    alerts, to_mark = get_headline_alerts(state, NOW)
+    assert alerts == []
+    assert len(to_mark) == 1
+    mark_headlines_seen(state, to_mark)
+    assert already_seen(items[0], state)
+
+
+# ---------------------------------------------------------------- calendar
+
+class _Resp:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._payload
+
+
+def _cal_events(monkeypatch, events):
+    monkeypatch.setattr(news.requests, "get",
+                        lambda *a, **k: _Resp(events))
+
+
+def _event(title, minutes_from_now):
+    return {"country": "USD", "impact": "High", "title": title,
+            "date": (NOW + timedelta(minutes=minutes_from_now)).isoformat(),
+            "forecast": "1.0", "previous": "0.9"}
+
+
+def test_calendar_sorted_by_event_time(monkeypatch):
+    events = [
+        _event("Event late", 50),
+        _event("Event now", -5),
+        _event("Event early", 10),
+        _event("Event mid", 30),
+        _event("Event too far", 120),  # outside WARN_MINUTES (60)
+    ]
+    _cal_events(monkeypatch, events)
+    state = _fresh_state()
+    alerts, to_mark = get_calendar_alerts(state, NOW)
+    titles = [line for text in alerts for line in text.splitlines()
+              if line.startswith("খবর: ")]
+    assert titles == ["খবর: Event now", "খবর: Event early",
+                      "খবর: Event mid", "খবর: Event late"]
+    assert state["pre"] == [] and state["now"] == []  # not marked yet
+    mark_calendar_seen(state, to_mark)
+    assert len(to_mark["pre"]) == 4 and len(to_mark["now"]) == 1
+
+
+def test_calendar_unavailable_returns_empty(monkeypatch):
+    monkeypatch.setattr(news.requests, "get",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("down")))
+    alerts, to_mark = get_calendar_alerts(_fresh_state(), NOW)
+    assert alerts == [] and to_mark == {"pre": [], "now": []}
+
+
+def test_mark_calendar_seen_idempotent():
+    state = _fresh_state()
+    mark_calendar_seen(state, {"pre": ["a", "b"], "now": ["b"]})
+    mark_calendar_seen(state, {"pre": ["a", "b"], "now": ["b"]})
+    assert state["pre"] == ["a", "b"] and state["now"] == ["b"]
+
+
+# ------------------------------------------------------- duplicate / distinct
+
+DISTINCT_PAIRS = [
+    # (already-seen title, new title) — distinct stories, must NOT be dropped.
+    ("US CPI data shows inflation cooling in October",
+     "US CPI data shows inflation cooling in November"),
+    ("Fed holds rates steady, signals one cut next year",
+     "Fed holds rates steady, signals two cuts next year"),
+    ("Dollar index falls 0.5% after weak jobs data",
+     "Dollar index falls 0.6% after weak jobs data"),
+    ("US CPI rises 3.1% in October, below forecasts",
+     "US CPI rises 3.2% in November, above forecasts"),
+    ("US nonfarm payrolls rise 150,000 in October",
+     "US nonfarm payrolls rise 200,000 in November"),
+]
+
+DUPLICATE_PAIRS = [
+    # (already-seen title, new title) — same story, must be dropped.
+    ("Gold prices climb as dollar weakens",
+     "Gold prices climb as dollar weakens - Reuters"),
+    ("Gold hits record high above $3,700",
+     "Gold hits record high above $3700"),
+]
+
+
+@pytest.mark.parametrize("seen_title,new_title", DISTINCT_PAIRS)
+def test_distinct_news_not_dropped(seen_title, new_title):
+    state = _fresh_state()
+    state["seen_titles"] = [normalize_title(seen_title)]
+    assert not already_seen(_item(new_title, 5), state)
+
+
+@pytest.mark.parametrize("seen_title,new_title", DUPLICATE_PAIRS)
+def test_true_duplicates_dropped(seen_title, new_title):
+    state = _fresh_state()
+    state["seen_titles"] = [normalize_title(seen_title)]
+    assert already_seen(_item(new_title, 5), state)
+
+
+def test_exact_link_duplicate_dropped():
+    state = _fresh_state()
+    item = _item("Gold prices climb 1% as dollar weakens", 5,
+                 link="https://example.com/gold-1")
+    identity = hashlib.sha256(
+        ("https://example.com/gold-1").encode("utf-8")).hexdigest()[:20]
+    state["seen"] = [identity]
+    assert already_seen(item, state)
+
+
+def test_mark_headlines_seen_idempotent():
+    state = _fresh_state()
+    item = _item("Gold prices climb 1% as dollar weakens", 5)
+    mark_headlines_seen(state, [item])
+    mark_headlines_seen(state, [item])
+    assert len(state["seen"]) == 2  # seed + one
+
+
+def test_news_batch_key_stable_and_distinct():
+    assert news_batch_key(["a", "b"]) == news_batch_key(["a", "b"])
+    assert news_batch_key(["a", "b"]) != news_batch_key(["a", "c"])
+
+
+# ------------------------------------------------- send failure / crash / main
+
+def _main_state():
+    s = _fresh_state()
+    s.update({"last_status": "", "last_calendar_date": "",
+              "last_forecast_date": "", "last_analysis_date": "",
+              "last_weekly_forecast": ""})
+    return s
+
+
+def _main_stubs(monkeypatch, tmp_path, send_impl, journal_impl):
+    monkeypatch.setattr(news, "load_state", _main_state)
+    monkeypatch.setattr(news, "send", send_impl)
+    monkeypatch.setattr(news, "send_journaled", journal_impl)
+    monkeypatch.setattr(news, "market_status", lambda: "STATUS")
+    monkeypatch.setattr(news, "calendar_report", lambda: None)
+    monkeypatch.setattr(news, "chart_report", lambda cmd: None)
+    monkeypatch.setattr(news, "weekly_report", lambda: None)
+
+
+def test_send_failure_marks_nothing_and_saves_nothing(monkeypatch, tmp_path):
+    items = [_item("Gold prices climb 1% as dollar weakens", 5),
+             _item("Gold prices climb 2% as dollar weakens", 10)]
+    _feed(monkeypatch, items)
+    _cal_events(monkeypatch, [_event("Event early", 10)])
+    sent = []
+    _main_stubs(monkeypatch, tmp_path,
+                lambda msg: (_ for _ in ()).throw(RuntimeError("telegram down")),
+                lambda *a, **k: sent.append(a))
+    with pytest.raises(RuntimeError):
+        news.main()
+    # Nothing was saved: the next run must retry everything.
+    assert not (tmp_path / "news_state.json").exists()
+    assert sent == []
+
+
+def test_main_success_marks_and_saves(monkeypatch, tmp_path):
+    items = [_item("Gold prices climb 1% as dollar weakens", 5)]
+    _feed(monkeypatch, items)
+    _cal_events(monkeypatch, [_event("Event early", 10)])
+    sent, journaled = [], []
+    _main_stubs(monkeypatch, tmp_path,
+                lambda msg: sent.append(msg),
+                lambda *a, **k: journaled.append(a))
+    news.main()
+    state_file = tmp_path / "news_state.json"
+    assert state_file.exists()
+    import json
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    assert len(saved["seen"]) == 2  # seed + the one headline
+    assert len(saved["pre"]) == 1   # the calendar event
+    assert len(sent) == 1 and len(journaled) == 1
+
+
+def test_crash_after_send_before_save_journal_reconciles(monkeypatch, tmp_path):
+    """Run 1: send + journal, then crash before marking/saving.
+    Run 2: same headlines re-derived, journal blocks the re-send,
+    and the state still catches up (marked seen)."""
+    import bot
+    import sent_journal
+    journal_path = tmp_path / "sent_journal.jsonl"
+    monkeypatch.setattr(sent_journal, "JOURNAL_FILE", journal_path)
+    monkeypatch.setattr(bot, "TOKEN", "test-token")
+    monkeypatch.setattr(bot, "CHATS", ["111"])
+    sent_messages = []
+
+    def _fake_send(msg, chats, parse_mode=None):
+        sent_messages.append(msg)
+        return {c: "sent" for c in chats}, {}
+
+    monkeypatch.setattr(bot, "_send_to_chats", _fake_send)
+    monkeypatch.setattr(sent_journal, "MAX_JOURNAL_RECORDS", 5000)
+    items = [_item(f"Gold prices climb {n}% as dollar weakens", 5 * n)
+             for n in (1, 2, 3, 4)]
+    _feed(monkeypatch, items)
+
+    def headline_block(state):
+        alerts, to_mark = get_headline_alerts(state, NOW)
+        if alerts:
+            news.send_journaled("news", news_batch_key(alerts),
+                                "\n\n".join(alerts), parse_mode="HTML")
+            # Crash here on run 1: mark + save never happen.
+            if headline_block.crash:
+                raise RuntimeError("simulated crash")
+            mark_headlines_seen(state, to_mark)
+        return alerts
+
+    headline_block.crash = True
+    state1 = _fresh_state()
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        headline_block(state1)
+    assert len(sent_messages) == 1
+    assert state1["seen"] == ["seed"]  # unmarked: the crash lost it
+
+    headline_block.crash = False
+    state2 = _fresh_state()  # fresh load: nothing was saved in run 1
+    alerts2 = headline_block(state2)
+    assert len(alerts2) == 4  # re-derived (not seen yet)
+    assert len(sent_messages) == 1  # journal blocked the re-send
+    assert len(state2["seen"]) == 1 + 4  # state caught up anyway
+    assert all(already_seen(it, state2) for it in items)
