@@ -14,12 +14,17 @@ from bot import SYMBOL, TOKEN, CHAT, CHATS, REPLY_TO, CAL_URLS
 
 logger = logging.getLogger(__name__)
 
-# Pair-aware reports (V2.15): run_report(command, pair=None). pair=None means
-# XAUUSD — today's gold-only behavior, unchanged.
+# Pair-aware reports (V2.15): run_report(command, pair=None).
+# V2.16.1: pair=None now means ALL 7 pairs for forecast/analysis — the
+# সবগুলো button / plain no-pair command gets a combined DAT report.
+# (Single-pair calls are unchanged; the gold chart path survives only as
+# the dat_signals-missing fallback and for news.py's daily report.)
 PAIR_ALIASES = {"GOLD": "XAUUSD", "SILVER": "XAGUSD", "USOIL": "WTI", "OIL": "WTI"}
 VALID_PAIRS = ("XAUUSD", "XAGUSD", "WTI", "BTCUSD", "GBPUSD", "USDJPY", "EURUSD")
 PAIR_BN = {"XAUUSD": "সোনা", "XAGUSD": "সিলভার", "WTI": "তেল", "BTCUSD": "বিটকয়েন",
            "GBPUSD": "পাউন্ড", "USDJPY": "ইয়েন", "EURUSD": "ইউরো"}
+PAIR_EMOJI = {"XAUUSD": "🥇", "XAGUSD": "🥈", "WTI": "🛢️", "BTCUSD": "₿",
+              "GBPUSD": "💷", "USDJPY": "💴", "EURUSD": "💶"}
 # Currencies whose calendar events matter for each pair.
 PAIR_CURRENCIES = {"XAUUSD": {"USD"}, "XAGUSD": {"USD"}, "WTI": {"USD"}, "BTCUSD": {"USD"},
                    "GBPUSD": {"GBP", "USD"}, "USDJPY": {"USD", "JPY"}, "EURUSD": {"EUR", "USD"}}
@@ -293,7 +298,7 @@ def _dat_backtest_line(pair):
     return "DAT ব্যাকটেস্ট (সব পেয়ার মিলিয়ে): ২৪০ ট্রেড, +০.০৬R — প্রায় ব্রেক-ইভেন।"
 
 
-def _dat_text_fallback(command, rec, pair):
+def _dat_text_fallback(command, rec, pair, compact=False):
     """Build the Bengali DAT forecast/analysis text from a check_pair() result dict.
 
     check_pair() returns h4_trend as -1/0/1, signal as None or a setup dict
@@ -301,10 +306,19 @@ def _dat_text_fallback(command, rec, pair):
     such dicts, and diag as a dict of counters. It exposes no explicit S/R
     keys, so the nearest zone is derived from the latest setup's SL — the SL
     sits just beyond the swing extreme (prev high/low + 1 ATR), i.e. at the
-    zone the setup traded off."""
+    zone the setup traded off.
+
+    compact=True (V2.16.1, all-pairs report): one header line with the pair
+    emoji, no repeated timestamp, and no repeated generic disclaimer — the
+    caller adds one combined header/footer. The per-pair backtest line stays.
+    compact=False is byte-identical to the pre-V2.16.1 single-pair text."""
     bn = PAIR_BN.get(pair, pair)
-    lines = [f"📊 {bn} ({pair}) — {'ফোরকাস্ট' if command == 'forecast' else 'অ্যানালাইসিস'}",
-             f"🕐 {datetime.now(BD):%d %b %Y, %I:%M %p} বাংলাদেশ", ""]
+    title = "ফোরকাস্ট" if command == "forecast" else "অ্যানালাইসিস"
+    if compact:
+        lines = [f"{PAIR_EMOJI.get(pair, '📊')} {bn} ({pair}) — {title}", ""]
+    else:
+        lines = [f"📊 {bn} ({pair}) — {title}",
+                 f"🕐 {datetime.now(BD):%d %b %Y, %I:%M %p} বাংলাদেশ", ""]
     price = rec.get("last_price")
     if price is not None:
         try:
@@ -357,15 +371,75 @@ def _dat_text_fallback(command, rec, pair):
         lines.append(f"ডায়াগনস্টিক: {diag}")
     lines.append("")
     lines.append("⚠️ " + _dat_backtest_line(pair))
-    lines.append("এই স্ট্র্যাটেজি এখনো প্রমাণিত নয় — এটা BUY/SELL সিগন্যাল নয়, শুধু বিশ্লেষণ।")
+    if not compact:
+        lines.append("এই স্ট্র্যাটেজি এখনো প্রমাণিত নয় — এটা BUY/SELL সিগন্যাল নয়, শুধু বিশ্লেষণ।")
     return "\n".join(lines)
+
+
+def _split_sections(header, sections, footer, limit=4000):
+    """Pack header + sections + footer into ≤limit-char messages (Telegram
+    allows 4096; 4000 leaves margin), splitting ONLY between sections —
+    never mid-pair. A single over-long section is split by lines as a last
+    resort, and over-long lines are hard-cut at the limit."""
+    divider = "\n\n" + "─" * 24 + "\n\n"
+    chunks = []
+    current = header
+    for section in sections:
+        piece = divider + section
+        if len(current) + len(piece) <= limit:
+            current += piece
+            continue
+        chunks.append(current)
+        current = section
+        while len(current) > limit:
+            cut = current.rfind("\n", 0, limit)
+            if cut <= 0:
+                cut = limit
+            chunks.append(current[:cut])
+            current = current[cut:].lstrip("\n")
+    if current:
+        chunks.append(current)
+    if chunks and len(chunks[-1]) + len("\n\n" + footer) <= limit:
+        chunks[-1] += "\n\n" + footer
+    else:
+        chunks.append(footer)
+    return chunks
+
+
+def dat_all_pairs_report(command):
+    """Combined /forecast or /analysis for ALL 7 pairs (manual_pair="" —
+    the সবগুলো button and the plain no-pair command). Each pair runs the
+    same DAT check as the single-pair path; one pair failing never blocks
+    the others — it gets a short error section instead."""
+    from bot import send
+    title = "ফোরকাস্ট" if command == "forecast" else "অ্যানালাইসিস"
+    header = (f"📊 সব পেয়ারের {title}\n"
+              f"🕐 {datetime.now(BD):%d %b %Y, %I:%M %p} বাংলাদেশ")
+    if _dat_check_pair is None:
+        logger.warning("dat_signals unavailable for all-pairs /%s; falling back", command)
+        chart_report(command)
+        return
+    sections = []
+    for pair in VALID_PAIRS:
+        try:
+            rec = _dat_check_pair(pair)
+            if not isinstance(rec, dict):
+                raise RuntimeError("DAT চেক থেকে ফলাফল পাওয়া যায়নি।")
+            sections.append(_dat_text_fallback(command, rec, pair, compact=True))
+        except Exception as exc:
+            bn = PAIR_BN.get(pair, pair)
+            sections.append(f"{PAIR_EMOJI.get(pair, '📊')} {bn} ({pair}) — {title}\n\n"
+                            f"⚠️ এই পেয়ারের রিপোর্ট তৈরি করা যায়নি। কারণ: {str(exc)[:200]}")
+    footer = "⚠️ এই স্ট্র্যাটেজি এখনো প্রমাণিত নয় — এটা BUY/SELL সিগন্যাল নয়, শুধু বিশ্লেষণ।"
+    for chunk in _split_sections(header, sections, footer):
+        send(chunk)
 
 
 def dat_report(command, pair):
     """Pair-aware /forecast and /analysis via the DAT check (dat_signals.py).
 
-    Gold with no pair given never reaches here — run_report keeps today's
-    gold chart path for that case. If dat_signals is missing, gold falls back
+    Gold with no pair given never reaches here — run_report sends the
+    combined all-pairs DAT report for that case. If dat_signals is missing, gold falls back
     to today's chart; a non-gold pair reports that the DAT check is not
     available yet instead of sending a misleading gold chart."""
     from bot import send
@@ -392,7 +466,12 @@ def run_report(command, pair=None):
         if command == "calendar": calendar_report(pair=canon)
         elif command in ("forecast", "analysis"):
             if canon is None:
-                chart_report(command)  # today's gold forecast/analysis, exactly as-is
+                # V2.16.1: no pair = সবগুলো — combined DAT report for all 7
+                # pairs. Gold chart only when dat_signals is unavailable.
+                if _dat_check_pair is None:
+                    chart_report(command)
+                else:
+                    dat_all_pairs_report(command)
             else:
                 dat_report(command, canon)
         elif command == "weekly": weekly_report()
