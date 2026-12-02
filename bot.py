@@ -1619,9 +1619,17 @@ def reconcile_journal(state):
     - gold signal journaled but candle not seen / trade not open ->
       restore seen key, open trade, count and last_ts;
     - price alert journaled as sent but still armed -> disarm.
-    Outcome and daily-report repairs are NOT needed here: outcomes are
-    re-derived from candles by update_outcomes (the journal blocks the
-    re-send), and the daily report is re-checked by send_journaled.
+    Outcome and daily-report repairs are NOT needed here in the NORMAL
+    case: outcomes are re-derived from candles by update_outcomes (the
+    journal blocks the re-send), and the daily report is re-checked by
+    send_journaled. Two NARROW cases DO need repair, both when a trade
+    opened AND closed inside the failed run (so the old state never saw
+    it at all): (a) day_counts — without it the 2/day limit is bypassed
+    by one trade; (b) history + stats — without them the closed trade
+    vanishes from the record entirely. Both repairs are idempotent
+    (they only add what is missing, never more), and the history repair
+    never fires while the trade is still open (update_outcomes closes
+    it in the normal flow instead).
     Never raises — a bad journal only warns.
     """
     try:
@@ -1658,6 +1666,69 @@ def reconcile_journal(state):
                        for t in dat.get("open", [])):
                 dat.setdefault("open", []).append(dict(payload))
                 print(f"WARNING: journal reconcile: restored DAT open trade {pair} {payload.get('side')} {payload.get('entry')}")
+        # (a) Restore day_counts from the seen keys. A journal-only
+        # recovery otherwise leaves the count of the restored trade out,
+        # so the next run would allow one trade over the 2/day limit.
+        # Derived from the seen list and merged with max(): it can never
+        # lower an existing count, and re-running it changes nothing.
+        day_counts = dat.setdefault("day_counts", {})
+        derived = {}
+        for key in dat.get("seen", []):
+            try:
+                pair_k, entry_bar_k, _side = key.split("|", 2)
+            except ValueError:
+                continue
+            dk = f"{pair_k}|{entry_bar_k[:10]}"
+            derived[dk] = derived.get(dk, 0) + 1
+        for dk, n in derived.items():
+            if day_counts.get(dk, 0) < n:
+                day_counts[dk] = n
+                print(f"WARNING: journal reconcile: restored day_counts {dk}={n}")
+        # (b) Restore history + stats from outcome payloads, ONLY for a
+        # trade that is neither open nor already in history — i.e. one
+        # that opened AND closed inside the failed run. While the trade
+        # is still open, update_outcomes closes it in the normal flow.
+        for rec in sent_journal.records_by_type("outcome"):
+            payload = rec.get("payload") or {}
+            if not payload or "result" not in payload:
+                continue
+            key = rec.get("dedup_key", "")
+            if key.startswith("outcome:gold:"):
+                candle, strategy = payload.get("candle"), payload.get("strategy", "")
+                if not candle:
+                    continue
+                if any(t.get("candle") == candle and t.get("strategy") == strategy
+                       for t in state.get("open", [])):
+                    continue
+                if any(t.get("candle") == candle and t.get("strategy") == strategy
+                       for t in state.get("history", [])):
+                    continue
+                state.setdefault("history", []).append(dict(payload))
+                print(f"WARNING: journal reconcile: restored gold history {candle}|{strategy} {payload.get('result')}")
+            elif key.startswith("outcome:"):
+                pair, entry_bar = payload.get("pair"), payload.get("entry_bar")
+                if not pair or not entry_bar:
+                    continue
+                if any(t.get("pair") == pair and t.get("entry_bar") == entry_bar
+                       for t in dat.get("open", [])):
+                    continue
+                if any(t.get("pair") == pair and t.get("entry_bar") == entry_bar
+                       for t in dat.get("history", [])):
+                    continue
+                dat.setdefault("history", []).append(dict(payload))
+                stats = dat.setdefault("stats", {}).setdefault(
+                    pair, {"wins": 0, "losses": 0, "timeouts": 0, "net_R": 0.0})
+                result = payload.get("result", "")
+                if result == "WIN":
+                    stats["wins"] = stats.get("wins", 0) + 1
+                elif result == "LOSS":
+                    stats["losses"] = stats.get("losses", 0) + 1
+                elif result == "TIMEOUT":
+                    stats["timeouts"] = stats.get("timeouts", 0) + 1
+                r_net = payload.get("r_net", 0.0)
+                if isinstance(r_net, (int, float)) and not isinstance(r_net, bool):
+                    stats["net_R"] = round(stats.get("net_R", 0.0) + r_net, 4)
+                print(f"WARNING: journal reconcile: restored DAT history {pair} {payload.get('side')} {result}")
         for rec in sent_journal.records_by_type("gold_signal"):
             payload = rec.get("payload") or {}
             candle, strategy = payload.get("candle"), payload.get("strategy", "")
