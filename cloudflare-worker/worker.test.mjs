@@ -354,6 +354,52 @@ test("a key older than 24h is fresh again", async () => {
   assert.equal((await again.json()).fresh, false, "the re-claimed key blocks a duplicate");
 });
 
+test("same /signal twice: one workflow dispatch only", async () => {
+  const { default: worker, Dedup } = await loadWorkerModule();
+  const sent = [];
+  let dispatches = 0;
+  globalThis.fetch = async (url, options) => {
+    const u = String(url);
+    if (u.includes("api.telegram.org")) {
+      sent.push(JSON.parse(options.body));
+      return { ok: true, json: async () => ({ ok: true }) };
+    }
+    if (u.includes("api.github.com")) {
+      dispatches += 1;
+      return { ok: true, status: 202, json: async () => ({}), text: async () => "" };
+    }
+    throw new Error(`unexpected fetch: ${u}`);
+  };
+  const env = envWithDedup(makeFakeDedup(Dedup));
+  const first = await worker.fetch(updateRequest("/signal XAUUSD", 41), env);
+  const second = await worker.fetch(updateRequest("/signal XAUUSD", 41), env);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(dispatches, 1, "the duplicate must not dispatch a second workflow run");
+  assert.equal(sent.length, 1, "the duplicate must not send the ack again");
+});
+
+test("dedup claim that never answers: 500 after the 5s budget, nothing processed", async () => {
+  const { default: worker } = await loadWorkerModule();
+  let sends = 0;
+  const hangingDedup = {
+    get(_id) {
+      return { fetch: () => new Promise(() => {}) };
+    },
+    idFromName: (name) => name,
+  };
+  globalThis.fetch = async () => {
+    sends += 1;
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const started = Date.now();
+  const res = await worker.fetch(updateRequest("/price XAUUSD", 42), envWithDedup(hangingDedup));
+  const elapsed = Date.now() - started;
+  assert.equal(res.status, 500);
+  assert.ok(elapsed >= 4500 && elapsed < 10000, `elapsed ${elapsed}ms`);
+  assert.equal(sends, 0, "no Telegram send and no dispatch when the claim times out");
+});
+
 test("Dedup class: claim, duplicate, release, re-claim", async () => {
   const { Dedup } = await loadWorkerModule();
   const dedup = makeFakeDedup(Dedup);
