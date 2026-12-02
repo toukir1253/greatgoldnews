@@ -126,6 +126,19 @@ def load_state():
         raw = json.loads(STATE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         raw = {}
+    # V2.18 Phase 4 item 7: price_alerts must survive load, or "alert once"
+    # breaks — a fired armed=False was dropped here and check_price_alerts
+    # recreated it armed=True, so the same alert fired every run.
+    _alerts = raw.get("price_alerts", {})
+    if not isinstance(_alerts, dict):
+        _alerts = {}
+    else:
+        _alerts = {
+            label: {"armed": entry.get("armed", True)
+                    if isinstance(entry.get("armed", True), bool) else True}
+            if isinstance(entry, dict) else {"armed": True}
+            for label, entry in _alerts.items()
+        }
     return {
         "date": raw.get("date", ""),
         "count": int(raw.get("count", 0)),
@@ -137,6 +150,7 @@ def load_state():
         "dat": raw.get("dat", {}) if isinstance(raw.get("dat"), dict) else {},  # DAT 7-pair state (Part 1)
         "summary": raw.get("summary", ""),
         "pending_report": raw.get("pending_report", None),
+        "price_alerts": _alerts,
     }
 
 
