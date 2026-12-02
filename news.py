@@ -19,7 +19,7 @@ import requests
 import yfinance as yf
 
 import state_io  # V2.18 Phase 4 item 1: shared atomic writes
-from bot import SYMBOL, send
+from bot import SYMBOL, send, send_restore_alert
 from reports import calendar_report, chart_report, weekly_report
 
 # Existing calendar / automation settings
@@ -181,6 +181,9 @@ def load_state():
         raw, source = state_io.load_json_recovered(STATE_FILE)
     except RuntimeError as exc:
         print(f"WARNING: news load_state failed, refusing empty state: {exc}")
+        send_restore_alert(file=STATE_FILE.name, source="failed",
+                           before={"seen": "অজানা"},
+                           after={"seen": "ফেরানো যায়নি"})
         raise
     if source == "bak":
         print("WARNING: news_state.json was unreadable; recovered from news_state.json.bak.")
@@ -215,6 +218,14 @@ def load_state():
             state[key] = value
     if bad:
         print(f"WARNING: news load_state reset invalid keys to defaults: {', '.join(sorted(set(bad)))}")
+    if source in ("bak", "git"):
+        # Recovery happened: alert once per run (item 4).
+        def _counts(data):
+            return {key: len(data.get(key, []))
+                    if isinstance(data.get(key), list) else 0
+                    for key in ("seen", "pre", "now")}
+        send_restore_alert(file=STATE_FILE.name, source=source,
+                           before=_counts(raw), after=_counts(state))
     return state
 
 
