@@ -54,6 +54,13 @@ def git(*args, input_bytes=None, env_extra=None):
                           input=input_bytes, capture_output=True, env=env)
 
 
+def _blob_bytes(path):
+    result = git("cat-file", "-p", f"main:{path}")
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
 def fail(msg, code=1):
     print(msg, file=sys.stderr)
     sys.exit(code)
@@ -80,10 +87,19 @@ def main():
         else:
             i += 1
     path = endpoint.split("/contents/", 1)[1].split("?")[0]
+    jq = ""
+    if "--jq" in args:
+        jq = args[args.index("--jq") + 1]
     if method == "GET":
         result = git("rev-parse", f"main:{path}")
         if result.returncode != 0:
             fail("HTTP 404: Not Found")
+        if "content" in jq:
+            content = _blob_bytes(path)
+            if content is None:
+                fail("HTTP 404: Not Found")
+            print(base64.b64encode(content).decode())
+            return
         print(result.stdout.decode().strip())
         return
     # PUT: create or update the file in the bare repo.
@@ -310,3 +326,118 @@ def test_new_journal_created_via_fallback(tmp_path, _repo):
                   cwd=work, env=_save_env(tmp_path, remote, log_file))
     assert result.returncode == 0, result.stdout + result.stderr
     assert _remote_file(remote, "sent_journal.jsonl") is not None
+
+
+def _journal_line(key):
+    return (json.dumps({"type": "dat_signal", "dedup_key": key, "time": "t",
+                        "chats": {"111": "sent"}, "result": "sent",
+                        "error": None}) + "\n")
+
+
+def _cache(week="2026-W49", marker=""):
+    return {"fetched_at": "2026-12-02T00:00:00+00:00",
+            "fetched_week": week, "events": [], "marker": marker}
+
+
+def test_journal_merges_when_remote_moved(tmp_path, _repo):
+    """Incident fix (2026-12-03): a concurrent run appends to the journal
+    while our run is in flight. The old script left the repo mid-rebase
+    and the fallback refused the moved file, so the save failed and the
+    receipts never landed. Now the rebase is aborted and the fallback
+    MERGES the journal (union of lines) — no receipt is lost."""
+    work, remote = _repo
+    # Another run appends its receipt to the journal and pushes first.
+    other = tmp_path / "other"
+    _run(f"git clone -q -b main {remote} {other}", cwd=tmp_path)
+    _run("git config user.name t && git config user.email t@t", cwd=other)
+    (other / "sent_journal.jsonl").write_text(_journal_line("remote-key"),
+                                               encoding="utf-8")
+    _run("git add -A && git commit -qm other && git push -q origin main",
+         cwd=other)
+    # Our run: a different receipt + a state change, committed locally.
+    _modify_state(work)
+    (work / "sent_journal.jsonl").write_text(_journal_line("local-key"),
+                                              encoding="utf-8")
+    # Block the git push so the API fallback must do the work.
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    log_file = tmp_path / "gh.log"
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
+                  'sent_journal.jsonl state.json calendar_cache.json',
+                  cwd=work, env=_save_env(tmp_path, remote, log_file))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "merged + uploaded sent_journal.jsonl" in result.stdout
+    assert not (work / ".git" / "rebase-merge").exists()
+    assert not (work / ".git" / "rebase-apply").exists()
+    remote_journal = _remote_file(remote, "sent_journal.jsonl")
+    keys = [json.loads(line)["dedup_key"]
+            for line in remote_journal.splitlines() if line.strip()]
+    assert keys == ["remote-key", "local-key"]  # both receipts, no loss
+    remote_state = json.loads(_remote_file(remote, "state.json"))
+    assert remote_state["count"] == json.loads(
+        (work / "state.json").read_text(encoding="utf-8"))["count"]
+
+
+def test_cache_skipped_when_remote_moved(tmp_path, _repo):
+    """Incident fix (2026-12-03): a concurrent run refreshes the calendar
+    cache first. The cache is regenerable, so the fallback skips ours
+    instead of failing the save — and never overwrites the newer cache."""
+    work, remote = _repo
+    other = tmp_path / "other"
+    _run(f"git clone -q -b main {remote} {other}", cwd=tmp_path)
+    _run("git config user.name t && git config user.email t@t", cwd=other)
+    (other / "calendar_cache.json").write_text(
+        json.dumps(_cache(marker="remote")), encoding="utf-8")
+    _run("git add -A && git commit -qm other && git push -q origin main",
+         cwd=other)
+    _modify_state(work)
+    (work / "calendar_cache.json").write_text(
+        json.dumps(_cache(marker="local")), encoding="utf-8")
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
+                  'sent_journal.jsonl state.json calendar_cache.json',
+                  cwd=work, env=_save_env(tmp_path, remote))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "skipping calendar_cache.json" in result.stdout + result.stderr
+    remote_cache = json.loads(_remote_file(remote, "calendar_cache.json"))
+    assert remote_cache["marker"] == "remote"  # newer cache kept
+    remote_state = json.loads(_remote_file(remote, "state.json"))
+    assert remote_state["count"] == json.loads(
+        (work / "state.json").read_text(encoding="utf-8"))["count"]
+
+
+def test_rebase_conflict_does_not_block_retries(tmp_path, _repo):
+    """Incident fix (2026-12-03): a rebase conflict used to leave the repo
+    mid-rebase, so attempts 2-3 failed spuriously and the fallback saw a
+    conflicted tree. Now each attempt aborts the rebase first, so the
+    fallback runs on a clean tree and the save succeeds via merge."""
+    work, remote = _repo
+    other = tmp_path / "other"
+    _run(f"git clone -q -b main {remote} {other}", cwd=tmp_path)
+    _run("git config user.name t && git config user.email t@t", cwd=other)
+    (other / "sent_journal.jsonl").write_text(_journal_line("remote-key"),
+                                               encoding="utf-8")
+    _run("git add -A && git commit -qm other && git push -q origin main",
+         cwd=other)
+    _modify_state(work)
+    (work / "sent_journal.jsonl").write_text(_journal_line("local-key"),
+                                              encoding="utf-8")
+    # Push works here (no hook): the rebase conflicts, aborts, retries,
+    # and the third attempt still conflicts — then the fallback merges.
+    # With the old script the second pull would die on "rebase in
+    # progress" and the fallback would see conflict markers.
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
+                  'sent_journal.jsonl state.json calendar_cache.json',
+                  cwd=work, env=_save_env(tmp_path, remote,
+                                           extra={"SAVE_RETRY_DELAY": "0"}))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "rebase in progress" not in result.stdout + result.stderr
+    assert "conflict" not in (result.stdout + result.stderr).lower() or \
+        "merged + uploaded" in result.stdout
+    remote_journal = _remote_file(remote, "sent_journal.jsonl")
+    keys = [json.loads(line)["dedup_key"]
+            for line in remote_journal.splitlines() if line.strip()]
+    assert sorted(keys) == ["local-key", "remote-key"]
