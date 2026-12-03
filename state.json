@@ -457,24 +457,7 @@
       "EURUSD|2026-12-02 17:00:00+06:00|SELL",
       "WTI|2026-12-03 09:15:00+06:00|BUY"
     ],
-    "open": [
-      {
-        "pair": "EURUSD",
-        "side": "SELL",
-        "pattern": "Bearish Engulfing",
-        "entry": 1.08578,
-        "sl": 1.08743,
-        "tp1": 1.08329,
-        "tp2": 1.08081,
-        "risk": 0.001656,
-        "lot": 0.06,
-        "spread": 0.0001,
-        "dir": -1,
-        "entry_bar": "2026-12-02 17:00:00+06:00",
-        "tp1_done": true,
-        "r_banked": 0.75
-      }
-    ],
+    "open": [],
     "day_counts": {
       "EURUSD|2026-12-02": 2,
       "WTI|2026-12-03": 1
@@ -483,8 +466,8 @@
       "EURUSD": {
         "wins": 0,
         "losses": 1,
-        "timeouts": 0,
-        "net_R": -1.099
+        "timeouts": 1,
+        "net_R": 0.1957
       },
       "WTI": {
         "wins": 0,
@@ -493,7 +476,7 @@
         "net_R": -1.068
       }
     },
-    "last_check": "2026-12-03T09:23:50.918535+00:00",
+    "last_check": "2026-12-03T11:47:34.416645+00:00",
     "history": [
       {
         "pair": "EURUSD",
@@ -534,6 +517,26 @@
         "closed": "2026-12-03T11:15:00+06:00",
         "exit": 86.55912,
         "r_net": -1.068
+      },
+      {
+        "pair": "EURUSD",
+        "side": "SELL",
+        "pattern": "Bearish Engulfing",
+        "entry": 1.08578,
+        "sl": 1.08743,
+        "tp1": 1.08329,
+        "tp2": 1.08081,
+        "risk": 0.001656,
+        "lot": 0.06,
+        "spread": 0.0001,
+        "dir": -1,
+        "entry_bar": "2026-12-02 17:00:00+06:00",
+        "tp1_done": true,
+        "r_banked": 0.75,
+        "result": "TIMEOUT",
+        "closed": "2026-12-03T17:00:00+06:00",
+        "exit": 1.0837758779525757,
+        "r_net": 1.2947
       }
     ],
     "validation_blocks": [
@@ -567,7 +570,7 @@
       "armed": true
     },
     "রেজিস্ট্যান্স": {
-      "armed": true
+      "armed": false
     }
   }
 }
