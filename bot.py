@@ -1043,15 +1043,68 @@ def support_resistance(h1):
 def lot_size_text(risk_points):
     """V2.8: lot size for $10 / $20 / $50 risk. Gold 0.01 lot = 1 oz, so $1 move
     = $1 per 0.01 lot, i.e. $100 per 1.00 lot per $1 move. Demo only — broker
-    contract sizes differ, so verify on your own broker before trading live."""
+    contract sizes differ, so verify on your own broker before trading live.
+    Phase 1 (a): each line now also shows the ACTUAL dollar risk after the
+    2-decimal rounding and the 0.01 minimum clamp, because the rounded/clamped
+    lot no longer risks exactly $10/$20/$50. When the clamp pushes the lot UP
+    (raw lot < 0.01), the actual risk exceeds the shown risk, so a warning is
+    appended. Calculation and parameters unchanged — display only."""
     if not risk_points or risk_points <= 0:
         return ""
     parts = []
+    clamp_warnings = []
     for dollars in (10, 20, 50):
-        lots = dollars / (risk_points * 100.0)
-        lots = max(0.01, min(2.00, round(lots, 2)))
-        parts.append(f"${dollars} রিস্ক → {lots:.2f} lot")
-    return " | ".join(parts)
+        raw_lots = dollars / (risk_points * 100.0)
+        clamped_up = raw_lots < 0.01
+        lots = max(0.01, min(2.00, round(raw_lots, 2)))
+        actual = lots * risk_points * 100.0
+        parts.append(f"${dollars} রিস্ক → {lots:.2f} lot (আসল রিস্ক ${actual:.2f})")
+        if clamped_up and actual > dollars:
+            clamp_warnings.append(
+                f"⚠️ ${dollars} সারিতে আসল রিস্ক ${actual:.2f} — দেখানো ${dollars}-এর "
+                "চেয়ে বেশি (সর্বনিম্ন 0.01 lot-এ clamp হয়েছে)।")
+    text = " | ".join(parts)
+    if clamp_warnings:
+        text += "\n" + "\n".join(clamp_warnings)
+    return text
+
+
+def dxy_note_text(dxy, side):
+    """Phase 1 (b): message-only label for the DXY filter. dxy_status() tries
+    DX-Y.NYB first and falls back to the UUP dollar ETF; the old message
+    always printed "DXY:", so a UUP value (~30) looked like a DXY index
+    value (~105). Now the symbol actually used is shown. The warn-only
+    filter behaviour is unchanged."""
+    if dxy is None:
+        return "DXY: তথ্য পাওয়া যায়নি (ফিল্টার প্রয়োগ হয়নি)।\n"
+    symbol = dxy.get("symbol", "DX-Y.NYB")
+    value = dxy["value"]
+    change = dxy["change_1h_pct"]
+    if symbol == "UUP":
+        note = (f"ডলার ETF UUP (DXY-র বিকল্প, আসল DXY নয়): "
+                f"{value:.2f} ({change:+.2f}% 1h)\n")
+        warn_label = "UUP (ডলার ETF)"
+    elif symbol == "DX-Y.NYB":
+        note = f"DXY (DX-Y.NYB): {value:.2f} ({change:+.2f}% 1h)\n"
+        warn_label = "DXY"
+    else:
+        note = f"DXY ({symbol}): {value:.2f} ({change:+.2f}% 1h)\n"
+        warn_label = "DXY"
+    if side == "BUY" and dxy.get("rising_strongly"):
+        note += (f"⚠️ {warn_label} শক্তিশালী — BUY সাবধানে "
+                 "(ডলার শক্ত হলে সোনায় চাপ পড়ে)।\n")
+    return note
+
+
+def setup_score_text(candidate):
+    """Phase 1 (c): message-only. Only Strong (EMA Pullback) candidates carry
+    a computed score (build_signal); Medium/Weak candidates were never scored
+    — make_candidate() just defaults them to 80. Showing "80/100" for them
+    implied an evaluation that never happened, so they now say so."""
+    if candidate.get("category") == "strong":
+        return f"Setup score: {candidate['score']}/100 | RSI: {candidate['rsi']:.1f}"
+    return (f"স্কোর: মূল্যায়ন করা হয়নি (Strong ছাড়া) | "
+            f"RSI: {candidate['rsi']:.1f}")
 
 
 # V2.7 priority order: Strong -> Medium -> Weak. If several match one candle,
@@ -1928,14 +1981,11 @@ def main(manual=False):
     else:
         mt5_note = "স্পট পাওয়া যায়নি, তাই ফিউচার দাম দেওয়া হয়েছে — MT5-এর স্পট দামে দূরত্ব বসিয়ে নিও।\n"
     # V2.8: DXY filter (warn only, never blocks a Strong signal) + S/R + lot size.
+    # Phase 1 (b): which symbol fed the filter is shown in the message and
+    # recorded in state (log via the printed message too).
     dxy = dxy_status()
-    dxy_note = ""
-    if dxy is not None:
-        dxy_note = f"DXY: {dxy['value']:.2f} ({dxy['change_1h_pct']:+.2f}% 1h)\n"
-        if candidate["side"] == "BUY" and dxy["rising_strongly"]:
-            dxy_note += "⚠️ DXY শক্তিশালী — BUY সাবধানে (ডলার শক্ত হলে সোনায় চাপ পড়ে)।\n"
-    elif dxy is None:
-        dxy_note = "DXY: তথ্য পাওয়া যায়নি (ফিল্টার প্রয়োগ হয়নি)।\n"
+    state["dxy_symbol"] = dxy["symbol"] if dxy is not None else None
+    dxy_note = dxy_note_text(dxy, candidate["side"])
     sup, res = support_resistance(h1)
     sr_note = ""
     if sup is not None and res is not None:
@@ -1956,7 +2006,7 @@ def main(manual=False):
         f"{mt5_note}"
         "⚠️ লট সাইজ শুধু উদাহরণ — আগে demo-তে যাচাই করো, ব্রোকারের কন্ট্রাক্ট সাইজ ভিন্ন হতে পারে।\n"
         f"Risk/Reward: 1:{REWARD_RISK:.1f}\n"
-        f"Setup score: {candidate['score']}/100 | RSI: {candidate['rsi']:.1f}\n"
+        f"{setup_score_text(candidate)}\n"
         f"Live quote: {candidate['quote_time']} | Drift: {candidate['drift']:.2f} | দাম: {price_tag}\n"
         f"টাইমফ্রেম: M15 entry + H1 trend | Drift limit: {LIVE_MAX_DRIFT_ATR:.2f} ATR\n"
         f"{old_note}"
