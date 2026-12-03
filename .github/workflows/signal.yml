@@ -37,7 +37,7 @@ on:
     
 permissions:
   contents: write
-    issues: write
+issues: write
 concurrency:
   group: gold-bot-shared-state
   cancel-in-progress: false
