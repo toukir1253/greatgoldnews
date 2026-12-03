@@ -1,0 +1,44 @@
+# Phase 1 (d): never commit local files or anything that can carry secrets.
+# NOTE: state.json / news_state.json / dat_backtest.json / calendar caches are
+# INTENTIONALLY committed (public signal history + backtest) and are NOT
+# ignored here — that is a deliberate policy decision, not an oversight.
+# sent_journal.jsonl IS tracked too, but it can contain Telegram chat IDs
+# (see sent_journal.py) — whether it should stay public is a decision for
+# Toukir/Cheji, not this file.
+
+# Secrets / credentials
+.env
+.env.*
+*.pem
+*.key
+*credentials*
+*secret*
+
+# Local backups / runner artefacts (save_state.sh says .bak must NEVER be committed)
+*.bak
+*.orig
+*.rej
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Logs
+*.log
