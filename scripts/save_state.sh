@@ -7,6 +7,19 @@
 # should come FIRST: the API fallback uploads in argument order, and the
 # journal is the most valuable file (it is what stops duplicate sends).
 #
+# Journal exclusion (2026-12-03, Phase 1 implementation Tasks 1+2):
+# sent_journal.jsonl is NO LONGER committed once it is gitignored AND
+# untracked — its `chats` map holds Telegram chat IDs, which must not
+# stay public. The YAML save args still list it (web-UI removal pending),
+# so this script SKIPS it when `git check-ignore` says it is ignored,
+# and tolerates the arg being present or absent. While the journal is
+# still TRACKED, check-ignore reports it as NOT ignored, so it keeps
+# being added — the filter only takes effect after `git rm --cached`
+# (plus the .gitignore line). That ordering is deliberate: filter first,
+# then untrack, so no workflow save can ever fail on `git add` of an
+# ignored file. The merge_journal() fallback path below is kept as
+# defence-in-depth (it runs only if the journal is ever tracked again).
+#
 # Steps: git add -> no change? exit 0 -> commit -> git push (3 attempts)
 #   -> on failure: GitHub API fallback (SHA-guarded per file)
 #   -> post-push verify (committed files re-validated + tree clean).
@@ -184,6 +197,13 @@ git config user.email "bot@users.noreply.github.com" || die "git config failed"
 
 ADDED=()
 for f in "${FILES[@]}"; do
+    if [ "$f" = "sent_journal.jsonl" ] && git check-ignore -q -- "$f"; then
+        # Journal is gitignored (untracked): no longer committed.
+        # Skipped BEFORE git add — adding an ignored file would fail
+        # the save. The YAML arg may still list it; that is tolerated.
+        echo "Skipping $f — gitignored, no longer committed (see .gitignore)"
+        continue
+    fi
     if [ -f "$f" ]; then
         git add "$f" || die "git add $f failed"
         ADDED+=("$f")
