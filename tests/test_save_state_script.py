@@ -339,6 +339,31 @@ def _cache(week="2026-W49", marker=""):
             "fetched_week": week, "events": [], "marker": marker}
 
 
+def test_journal_skipped_when_gitignored_and_untracked(tmp_path, _repo):
+    """Phase 1 implementation (2026-12-03): once sent_journal.jsonl is
+    gitignored AND untracked, save_state.sh skips it (chat IDs must not
+    stay public) while the save itself still succeeds — and the YAML
+    arg may still list the journal. The journal must NOT reach remote."""
+    work, remote = _repo
+    (work / ".gitignore").write_text("sent_journal.jsonl\n", encoding="utf-8")
+    _run("git add .gitignore && git commit -qm ignore && git push -q",
+         cwd=work)
+    _modify_state(work)
+    (work / "sent_journal.jsonl").write_text(_journal_line("local-key"),
+                                              encoding="utf-8")
+    log_file = tmp_path / "gh.log"
+    result = _run('bash scripts/save_state.sh "update V2.18 signal state" '
+                  'sent_journal.jsonl state.json calendar_cache.json',
+                  cwd=work, env=_save_env(tmp_path, remote, log_file))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Skipping sent_journal.jsonl" in result.stdout
+    assert _remote_file(remote, "sent_journal.jsonl") is None
+    remote_state = json.loads(_remote_file(remote, "state.json"))
+    assert remote_state["count"] == json.loads(
+        (work / "state.json").read_text(encoding="utf-8"))["count"]
+    assert not log_file.exists()  # fallback never ran
+
+
 def test_journal_merges_when_remote_moved(tmp_path, _repo):
     """Incident fix (2026-12-03): a concurrent run appends to the journal
     while our run is in flight. The old script left the repo mid-rebase
