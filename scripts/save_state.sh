@@ -22,9 +22,14 @@
 # The fallback uploads the same files through the REST contents API, a
 # second transport that survives a git-protocol failure. It is SHA-guarded:
 # the remote file's current SHA must equal the checkout-base blob
-# (HEAD~1), otherwise the remote moved and we refuse to overwrite it.
-# The API itself also rejects a stale SHA (409), so a race cannot
-# overwrite newer remote state either.
+# (HEAD~1), otherwise the remote moved. What happens then depends on the
+# file: the append-only sent_journal.jsonl is MERGED (union of lines, so
+# no receipt is ever lost); a *_cache.json is SKIPPED (the cache
+# regenerates next run); a single-writer state file is REFUSED and the
+# save fails loudly — the API itself also rejects a stale SHA (409), so
+# a race cannot overwrite newer remote state either.
+# A failed `git pull --rebase` is aborted before the next attempt, so a
+# rebase conflict can never leave the tree mid-rebase for the fallback.
 set -u
 
 MSG="$1"
@@ -33,6 +38,60 @@ FILES=("$@")
 RETRY_DELAY="${SAVE_RETRY_DELAY:-10}"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
+
+# Merge an append-only journal (sent_journal.jsonl) when remote moved:
+# fetch the remote journal, union the lines (exact-line dedup, remote
+# order first, then our new lines), validate every line as JSON, and PUT
+# the merged content with the fresh remote SHA. Returns 0 on success.
+# Never overwrites: a stale SHA is rejected by the API (409) and a
+# corrupt line refuses the merge instead of uploading bad bytes.
+merge_journal() {
+    local f="$1" remote_sha="$2" remote_b64 merged_b64
+    remote_b64="$(gh api "repos/${GITHUB_REPOSITORY}/contents/${f}?ref=main" --jq .content 2>/tmp/gh_err2.txt || echo "")"
+    if [ -z "$remote_b64" ]; then
+        echo "API fallback: journal merge failed — could not read remote $f" >&2
+        cat /tmp/gh_err2.txt >&2
+        return 1
+    fi
+    merged_b64="$(python3 - "$f" "$remote_b64" <<'PYEOF'
+import base64, json, sys
+local_path, remote_b64 = sys.argv[1], sys.argv[2]
+try:
+    remote = base64.b64decode(remote_b64).decode("utf-8").splitlines()
+    for line in remote:
+        json.loads(line)  # remote journal must be valid JSONL
+except Exception as exc:
+    print(f"remote journal invalid: {exc}", file=sys.stderr)
+    sys.exit(1)
+seen = set(remote)
+merged = list(remote)
+try:
+    with open(local_path, encoding="utf-8") as fh:
+        for line in fh.read().splitlines():
+            if line:
+                json.loads(line)  # local journal must be valid JSONL
+                if line not in seen:
+                    seen.add(line)
+                    merged.append(line)
+except Exception as exc:
+    print(f"local journal invalid: {exc}", file=sys.stderr)
+    sys.exit(1)
+sys.stdout.write(base64.b64encode(("\n".join(merged) + "\n").encode("utf-8")).decode())
+PYEOF
+)"
+    if [ -z "$merged_b64" ]; then
+        echo "API fallback: journal merge failed — see above" >&2
+        return 1
+    fi
+    if gh api -X PUT "repos/${GITHUB_REPOSITORY}/contents/${f}" \
+        -f message="$MSG (api fallback, journal merged)" -f content="$merged_b64" \
+        -f sha="$remote_sha" -f branch=main >/dev/null; then
+        echo "API fallback: merged + uploaded $f"
+        return 0
+    fi
+    echo "API fallback: journal merge PUT failed for $f" >&2
+    return 1
+}
 
 api_fallback() {
     command -v gh >/dev/null 2>&1 || {
@@ -70,10 +129,32 @@ api_fallback() {
                 ok=0
                 continue
             fi
-        elif [ -n "$base_blob" ] && [ "$remote_sha" != "$base_blob" ]; then
-            echo "API fallback: refusing $f — remote moved since checkout (remote $remote_sha != base $base_blob)" >&2
-            ok=0
-            continue
+        elif [ "$remote_sha" != "$base_blob" ]; then
+            # Remote moved since checkout. Note base_blob may be empty
+            # (the file did not exist at checkout) while remote_sha is
+            # set — another run created it. That is still "moved": a
+            # plain PUT here would OVERWRITE the other run's content,
+            # so the file's own rule (merge / skip / refuse) applies.
+            case "$f" in
+                sent_journal.jsonl)
+                    # Append-only journal: merge instead of refusing, so a
+                    # concurrent run's receipts are never lost.
+                    merge_journal "$f" "$remote_sha" || ok=0
+                    continue
+                    ;;
+                *_cache.json)
+                    # Regenerable cache: remote is newer; skip ours. The
+                    # cache is re-fetched next run — never fail a save
+                    # over it, and never overwrite the newer cache.
+                    echo "API fallback: skipping $f — remote cache is newer (regenerates next run)" >&2
+                    continue
+                    ;;
+                *)
+                    echo "API fallback: refusing $f — remote moved since checkout (remote $remote_sha != base $base_blob)" >&2
+                    ok=0
+                    continue
+                    ;;
+            esac
         fi
         content="$(base64 -w0 "$f")"
         if [ -n "$remote_sha" ]; then
@@ -122,6 +203,10 @@ for attempt in 1 2 3; do
         pushed=1
         break
     fi
+    # A failed rebase leaves the repo mid-rebase; later attempts and the
+    # API fallback would then see a conflicted tree. Abort it so every
+    # attempt — and the fallback — starts from a clean tree.
+    git rebase --abort 2>/dev/null || true
     echo "Push attempt $attempt failed; retrying in ${RETRY_DELAY}s..."
     sleep "$RETRY_DELAY"
 done
