@@ -671,6 +671,17 @@ def format_dat_signal(rec, pair):
             f"SL {_fmt(pair, sig['sl_spot'])} | TP1 {_fmt(pair, sig['tp1_spot'])} | "
             f"TP2 {_fmt(pair, sig['tp2_spot'])}\n"
         )
+    # Phase 1 (a): show the ACTUAL dollar risk of the chosen lot, not just
+    # "$10". _lot_size() floors the lot to 0.01 steps, so the real risk is
+    # usually below $10 (e.g. EURUSD lot 0.09 -> $9.09); risk_0.01lot_usd
+    # (loss per 0.01 lot) was already computed but never displayed.
+    # Calculation unchanged — display only. Falls back to the old line when
+    # risk_0.01lot_usd is absent (e.g. hand-built dicts in tests).
+    lot_txt = f"Lot size (ডেমো $1000, রিস্ক ১% = $10): {sig['lot']:.2f} লট"
+    risk_001 = sig.get("risk_0.01lot_usd")
+    if risk_001 is not None and sig.get("lot"):
+        actual_risk = sig["lot"] / 0.01 * float(risk_001)
+        lot_txt += f" (আসল রিস্ক ${actual_risk:.2f})"
     return (
         f"📈 নাফি সিগন্যাল — {pair} {side_bn}\n"
         f"প্যাটার্ন: {sig['pattern']}\n"
@@ -678,7 +689,7 @@ def format_dat_signal(rec, pair):
         f"Stop Loss: {_fmt(pair, sig['sl'])}\n"
         f"Take Profit 1 (৫০% ক্লোজ): {_fmt(pair, sig['tp1'])}\n"
         f"Take Profit 2: {_fmt(pair, sig['tp2'])}\n"
-        f"Lot size (ডেমো $1000, রিস্ক ১% = $10): {sig['lot']:.2f} লট\n"
+        f"{lot_txt}\n"
         f"টাইমফ্রেম: M15 এন্ট্রি + H4 ট্রেন্ড | {trend_txt}\n"
         f"সেটআপের সময়: {sig.get('entry_bar', '')} (বাংলাদেশ)\n"
         f"{drift_txt}"
