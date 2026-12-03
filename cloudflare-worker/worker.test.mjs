@@ -411,3 +411,48 @@ test("Dedup class: claim, duplicate, release, re-claim", async () => {
   await release("update:31");
   assert.equal(await claim("update:31"), true);
 });
+
+// No-runs empty-key regression (Phase 1 R-H1/D-H2): the heartbeat
+// no-runs path used to claim the empty key "" (alert.key undefined ->
+// empty DO body) and then send text: undefined to Telegram. An empty
+// key must fail closed at the DO, never be stored, and never poison
+// later claims. A key-less webhook update must be rejected (400)
+// before any claim.
+test("empty dedup key is never claimed: DO rejects it, nothing is stored", async () => {
+  const { Dedup } = await loadWorkerModule();
+  const dedup = makeFakeDedup(Dedup);
+  const stub = dedup.get("x");
+  const emptyClaim = await stub.fetch(new Request("https://dedup/claim", { method: "POST", body: "" }));
+  assert.equal(emptyClaim.status, 500, "an empty claim key must fail closed");
+  assert.equal((await emptyClaim.json()).error, "empty dedup key");
+  assert.equal(dedup._ctx._store.has(""), false, "the empty key must never be stored");
+  const emptyRelease = await stub.fetch(new Request("https://dedup/release", { method: "POST", body: "" }));
+  assert.equal(emptyRelease.status, 500, "an empty release key must fail closed too");
+  assert.equal(dedup._ctx._store.has(""), false);
+  // A real key still claims fine after the rejected empty-key attempts.
+  const ok = await stub.fetch(new Request("https://dedup/claim", { method: "POST", body: "update:99" }));
+  assert.equal((await ok.json()).fresh, true);
+  assert.equal(dedup._ctx._store.has("update:99"), true);
+  assert.equal(dedup._ctx._store.has(""), false);
+});
+
+test("webhook update without update_id is rejected (400) and claims nothing", async () => {
+  const { default: worker, Dedup } = await loadWorkerModule();
+  const dedup = makeFakeDedup(Dedup);
+  let sends = 0;
+  globalThis.fetch = async () => {
+    sends += 1;
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const bad = new Request("https://worker.example/", {
+    method: "POST",
+    headers: { "X-Telegram-Bot-Api-Secret-Token": "secret" },
+    body: JSON.stringify({
+      message: { message_id: 1, chat: { id: 111, type: "private" }, from: { id: 111 }, text: "/price" },
+    }),
+  });
+  const res = await worker.fetch(bad, envWithDedup(dedup));
+  assert.equal(res.status, 400, "a key-less update must be rejected before any claim");
+  assert.equal(sends, 0);
+  assert.equal(dedup._ctx._store.size, 0, "no key may be claimed for a key-less update");
+});
