@@ -353,6 +353,15 @@ export class Dedup {
   async fetch(request) {
     const url = new URL(request.url);
     const key = await request.text();
+    // Empty-key guard (no-runs bug fix): a caller that passes no key
+    // (e.g. the heartbeat no-runs path, where alert.key is undefined
+    // and the body arrives empty) must never claim "" — an empty key
+    // would be stored once and then block every later empty-key caller
+    // for 24h. Fail closed (500) so the caller treats dedup as
+    // unavailable instead of recording a bogus claim.
+    if (key.length === 0) {
+      return new Response(JSON.stringify({ error: "empty dedup key" }), { status: 500, headers: { "content-type": "application/json" } });
+    }
     if (url.pathname === "/release") {
       await this.ctx.storage.delete(key);
       return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
@@ -376,6 +385,13 @@ export class Dedup {
 const DEDUP_TIMEOUT_MS = 5000;
 
 async function dedupCall(env, path, key) {
+  // Empty-key guard (no-runs bug fix): never send an empty key to the
+  // Dedup object — with no body the DO reads "" and would claim the
+  // empty key. Throw so the caller fails closed (webhook: HTTP 500
+  // "Dedup unavailable"; heartbeat: the alert is skipped, never sent).
+  if (typeof key !== "string" || key.length === 0) {
+    throw new Error("dedup key must be a non-empty string");
+  }
   const stub = env.DEDUP.get(env.DEDUP.idFromName("dedup"));
   const call = stub.fetch(new Request(`https://dedup${path}`, { method: "POST", body: key }));
   const res = await Promise.race([
@@ -396,6 +412,9 @@ async function claimUpdate(env, key) {
 // Best-effort: frees a claim after processing definitively failed, so
 // a Telegram retry can run the update. Never throws.
 async function releaseUpdate(env, key) {
+  // Nothing was ever claimed under an empty key (dedupCall rejects it),
+  // so there is nothing to release. Skip silently.
+  if (typeof key !== "string" || key.length === 0) return;
   try {
     await dedupCall(env, "/release", key);
   } catch (e) {
