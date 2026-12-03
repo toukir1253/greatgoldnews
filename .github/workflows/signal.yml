@@ -37,6 +37,7 @@ on:
     
 permissions:
   contents: write
+    issues: write
 concurrency:
   group: gold-bot-shared-state
   cancel-in-progress: false
@@ -77,12 +78,15 @@ jobs:
         if: always() && (steps.bot.outcome == 'success' || steps.bot.outcome == 'failure') && steps.validate.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/save_state.sh "update V2.18 signal state" sent_journal.jsonl state.json calendar_cache.json
+        run: bash scripts/save_state.sh "update V2.18 signal state" state.json calendar_cache.json
       - name: Telegram failure alert
-        if: failure()
+        if: always() && (job.status == 'failure' || job.status == 'cancelled')
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           VALIDATION_FAILED: ${{ steps.validate.outcome == 'failure' }}
           ALERT_WORKFLOW: signal
+          ALERT_JOB_STATUS: ${{ job.status }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CREATE_ISSUE_ON_ALERT_FAILURE: "true"
         run: python3 scripts/telegram_alert.py
