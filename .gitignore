@@ -2,9 +2,11 @@
 # NOTE: state.json / news_state.json / dat_backtest.json / calendar caches are
 # INTENTIONALLY committed (public signal history + backtest) and are NOT
 # ignored here — that is a deliberate policy decision, not an oversight.
-# sent_journal.jsonl IS tracked too, but it can contain Telegram chat IDs
-# (see sent_journal.py) — whether it should stay public is a decision for
-# Toukir/Cheji, not this file.
+# sent_journal.jsonl is NO LONGER committed (2026-12-03, Phase 1 impl):
+# its `chats` map can contain Telegram chat IDs (see sent_journal.py).
+# save_state.sh skips it when ignored; the YAML save args still list it
+# (web-UI removal pending). Old history copies stay (no history rewrite).
+sent_journal.jsonl
 
 # Secrets / credentials
 .env
