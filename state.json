@@ -476,7 +476,7 @@
         "net_R": -1.068
       }
     },
-    "last_check": "2026-12-03T15:00:07.192811+00:00",
+    "last_check": "2026-12-03T16:57:28.248294+00:00",
     "history": [
       {
         "pair": "EURUSD",
@@ -567,6 +567,13 @@
         "side": "SELL",
         "reason": "DAT entry drift 2.45 ATR exceeds 0.50 ATR limit",
         "at": "2026-12-03T13:31:23.483429+00:00"
+      },
+      {
+        "pair": "GBPUSD",
+        "entry_bar": "2026-12-03 22:30:00+06:00",
+        "side": "SELL",
+        "reason": "DAT entry drift 1.40 ATR exceeds 0.50 ATR limit",
+        "at": "2026-12-03T16:57:28.248294+00:00"
       }
     ]
   },
@@ -577,7 +584,7 @@
       "armed": true
     },
     "রেজিস্ট্যান্স": {
-      "armed": true
+      "armed": false
     }
   }
 }
