@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-02",
-  "count": 1,
+  "date": "2026-12-03",
+  "count": 0,
   "last_ts": "2026-12-02T00:39:05.358848+00:00",
   "last_candle": "2026-12-01T18:45:00-05:00",
   "seen_candles": [
@@ -445,8 +445,8 @@
         "spread": 0.0001,
         "dir": -1,
         "entry_bar": "2026-12-02 17:00:00+06:00",
-        "tp1_done": false,
-        "r_banked": 0.0
+        "tp1_done": true,
+        "r_banked": 0.75
       }
     ],
     "day_counts": {
@@ -460,7 +460,7 @@
         "net_R": -1.099
       }
     },
-    "last_check": "2026-12-02T15:34:48.254547+00:00",
+    "last_check": "2026-12-03T02:10:14.373669+00:00",
     "history": [
       {
         "pair": "EURUSD",
@@ -482,10 +482,29 @@
         "exit": 1.08726,
         "r_net": -1.099
       }
+    ],
+    "validation_blocks": [
+      {
+        "pair": "GBPUSD",
+        "entry_bar": "2026-12-03 06:30:00+06:00",
+        "side": "SELL",
+        "reason": "DAT entry drift 2.73 ATR exceeds 0.50 ATR limit",
+        "at": "2026-12-03T02:10:14.373669+00:00"
+      },
+      {
+        "pair": "USDJPY",
+        "entry_bar": "2026-12-03 07:45:00+06:00",
+        "side": "BUY",
+        "reason": "DAT entry drift 0.94 ATR exceeds 0.50 ATR limit",
+        "at": "2026-12-03T02:10:14.373669+00:00"
+      }
     ]
   },
   "summary": "2026-12-01",
-  "pending_report": null,
+  "pending_report": {
+    "date": "2026-12-02",
+    "count": 1
+  },
   "price_alerts": {
     "সাপোর্ট": {
       "armed": true
