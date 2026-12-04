@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-04",
-  "count": 2,
+  "date": "2026-12-05",
+  "count": 0,
   "last_ts": "2026-12-04T00:58:42.257174+00:00",
   "last_candle": "2026-12-03T19:00:00-05:00",
   "seen_candles": [
@@ -526,7 +526,7 @@
         "net_R": -1.068
       }
     },
-    "last_check": "2026-12-04T17:01:55.332651+00:00",
+    "last_check": "2026-12-04T23:50:22.861317+00:00",
     "history": [
       {
         "pair": "EURUSD",
@@ -631,10 +631,17 @@
         "side": "BUY",
         "reason": "DAT entry drift 2.88 ATR exceeds 0.50 ATR limit",
         "at": "2026-12-04T17:01:55.332651+00:00"
+      },
+      {
+        "pair": "EURUSD",
+        "entry_bar": "2026-12-05 03:15:00+06:00",
+        "side": "SELL",
+        "reason": "DAT quote stale: 4885s",
+        "at": "2026-12-04T23:50:22.861317+00:00"
       }
     ]
   },
-  "summary": "2026-12-03",
+  "summary": "2026-12-04",
   "pending_report": null,
   "price_alerts": {
     "সাপোর্ট": {
