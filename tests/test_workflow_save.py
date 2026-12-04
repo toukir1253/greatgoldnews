@@ -201,9 +201,9 @@ def test_workflow_save_step_calls_save_state_script():
     assert "git status --porcelain --untracked-files=no" in script
     assert "api_fallback" in script
     for name, files in (
-            ("signal.yml", 'sent_journal.jsonl state.json calendar_cache.json'),
-            ("news.yml", 'sent_journal.jsonl news_state.json '
-                         'news_calendar_cache.json calendar_cache.json')):
+            ("signal.yml", 'state.json calendar_cache.json'),
+            ("news.yml", 'news_state.json news_calendar_cache.json '
+                         'calendar_cache.json')):
         text = _read_workflow(name)
         assert "bash scripts/save_state.sh" in text
         assert files in text
@@ -211,6 +211,21 @@ def test_workflow_save_step_calls_save_state_script():
         # The old inline save script is gone.
         assert "for attempt in 1 2 3" not in text
         assert "postpush" not in text
+
+
+def test_workflow_save_step_never_saves_journal():
+    """Regression: sent_journal.jsonl (chat ID থাকে) public repo-তে
+    commit হয় না — save ধাপের save_state.sh আর্গুমেন্টে জার্নাল
+    ফিরে এলে এই টেস্ট ধরবে। জার্নাল validate ধাপে এখনো থাকে,
+    তাই যাচাই শুধু save ধাপের run লাইনে সীমাবদ্ধ।"""
+    for name, step in (
+            ("signal.yml", "Save signal state"),
+            ("news.yml", "Save news state")):
+        text = _read_workflow(name)
+        save_at = _step_line(text, step)
+        save_run = next(line for line in text.splitlines()[save_at:]
+                        if "save_state.sh" in line)
+        assert "sent_journal.jsonl" not in save_run
 
 
 def test_workflow_actions_pinned_to_commit_sha():
