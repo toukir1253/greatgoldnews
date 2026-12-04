@@ -345,44 +345,167 @@ async function handleCallback(env, callback) {
 // A claim is released again only when processing definitively failed
 // (GitHub dispatch failed / exception), so a Telegram retry can run it;
 // a claim that succeeded and was processed is never released.
+// Phase 1 A+C: two-phase claim (claim: with TTL + done: 24h) + orphan-recovered
+// alert log + bounded duplicate-drop log. Boundary rules live in
+// ttl-boundary-semantics.md (claim stale iff age >= TTL; done/legacy
+// duplicate iff age < 24h — exactly 24h is still a duplicate, as before).
+const CLAIM_TTL_MS_DEFAULT = 600000; // Cheji decision: 10 minutes.
+const DONE_WINDOW_MS = 24 * 60 * 60 * 1000;
+const DROP_LOG_KEY = "drop_log_v1";
+const ALERT_LOG_KEY = "alert_log_v1";
+const DROP_LOG_MAX = 100;
+const ALERT_LOG_MAX = 100;
+
 export class Dedup {
   constructor(ctx) {
     this.ctx = ctx;
   }
 
+  async _readLog(key) {
+    try {
+      const raw = await this.ctx.storage.get(key);
+      if (typeof raw !== "string") return [];
+      const arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async _writeLog(key, entries) {
+    await this.ctx.storage.put(key, JSON.stringify(entries));
+  }
+
+  // Best-effort observability: a log-write failure must never change the
+  // dedup decision (200 vs 500). Only the sweep stays fail-closed, as before.
+  async _recordDrop(key, firstTs) {
+    try {
+      const log = await this._readLog(DROP_LOG_KEY);
+      const existing = log.find((e) => e && e.key === key);
+      if (existing) existing.drops = (existing.drops || 0) + 1;
+      else log.push({ key, first: firstTs, drops: 1 });
+      while (log.length > DROP_LOG_MAX) log.shift();
+      await this._writeLog(DROP_LOG_KEY, log);
+    } catch (e) {
+      console.log("dedup drop-log write failed:", e);
+    }
+  }
+
+  // Orphan-recovered alert attempt, recorded at re-claim time, at most once
+  // per key. See ttl-boundary-semantics.md section 4 for why the record is
+  // written here rather than only after a successful processing.
+  async _recordAlert(key, now) {
+    try {
+      const log = await this._readLog(ALERT_LOG_KEY);
+      if (log.some((e) => e && e.key === key)) return false;
+      log.push({ key, at: now });
+      while (log.length > ALERT_LOG_MAX) log.shift();
+      await this._writeLog(ALERT_LOG_KEY, log);
+      return true;
+    } catch (e) {
+      console.log("dedup alert-log write failed:", e);
+      return false;
+    }
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
-    const key = await request.text();
-    // Empty-key guard (no-runs bug fix): a caller that passes no key
-    // (e.g. the heartbeat no-runs path, where alert.key is undefined
-    // and the body arrives empty) must never claim "" — an empty key
-    // would be stored once and then block every later empty-key caller
-    // for 24h. Fail closed (500) so the caller treats dedup as
-    // unavailable instead of recording a bogus claim.
-    if (key.length === 0) {
-      return new Response(JSON.stringify({ error: "empty dedup key" }), { status: 500, headers: { "content-type": "application/json" } });
+    const path = url.pathname;
+    if (path === "/inspect") {
+      const key = await request.text();
+      const dropLog = await this._readLog(DROP_LOG_KEY);
+      const alertLog = await this._readLog(ALERT_LOG_KEY);
+      return new Response(JSON.stringify({
+        key,
+        claim: (await this.ctx.storage.get(`claim:${key}`)) ?? null,
+        done: (await this.ctx.storage.get(`done:${key}`)) ?? null,
+        legacy: (await this.ctx.storage.get(key)) ?? null,
+        dropLog, alertLog,
+        dropLogLength: dropLog.length, alertCount: alertLog.length,
+      }), { headers: { "content-type": "application/json" } });
     }
-    if (url.pathname === "/release") {
+    if (path === "/seed-legacy") {
+      const body = JSON.parse(await request.text());
+      // Empty-key guard (no-runs bug fix): never store a claim under "".
+      if (typeof body.key !== "string" || body.key.length === 0) {
+        return new Response(JSON.stringify({ error: "empty dedup key" }), { status: 500, headers: { "content-type": "application/json" } });
+      }
+      const ts = typeof body.ts === "number" ? body.ts : Date.now() - (body.ageMs || 0);
+      await this.ctx.storage.put(body.key, ts);
+      return new Response(JSON.stringify({ ok: true, key: body.key, ts }), { headers: { "content-type": "application/json" } });
+    }
+    if (path === "/release") {
+      const key = await request.text();
+      // Empty-key guard (no-runs bug fix): never operate on "".
+      if (key.length === 0) {
+        return new Response(JSON.stringify({ error: "empty dedup key" }), { status: 500, headers: { "content-type": "application/json" } });
+      }
+      await this.ctx.storage.delete(`claim:${key}`);
+      await this.ctx.storage.delete(`done:${key}`);
       await this.ctx.storage.delete(key);
       return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
     }
-    const now = Date.now();
-    const cutoff = now - 24 * 60 * 60 * 1000;
-    const seen = await this.ctx.storage.get(key);
-    // An entry older than 24h counts as absent (a very late retry may
-    // run again); anything younger is a duplicate.
-    if (seen !== undefined && seen >= cutoff) {
-      return new Response(JSON.stringify({ fresh: false }), { headers: { "content-type": "application/json" } });
+    if (path === "/done") {
+      const key = await request.text();
+      // Empty-key guard (no-runs bug fix): never operate on "".
+      if (key.length === 0) {
+        return new Response(JSON.stringify({ error: "empty dedup key" }), { status: 500, headers: { "content-type": "application/json" } });
+      }
+      await this.ctx.storage.put(`done:${key}`, Date.now());
+      await this.ctx.storage.delete(`claim:${key}`);
+      return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
     }
-    await this.ctx.storage.put(key, now);
+    // /claim (default path, as before).
+    const key = await request.text();
+    // Empty-key guard (no-runs bug fix): never claim "" — it would be
+    // stored once and then block every later empty-key caller for 24h.
+    // Fail closed (500) so the caller treats dedup as unavailable.
+    if (key.length === 0) {
+      return new Response(JSON.stringify({ error: "empty dedup key" }), { status: 500, headers: { "content-type": "application/json" } });
+    }
+    const ttl = Number(url.searchParams.get("ttl")) || CLAIM_TTL_MS_DEFAULT;
+    const now = Date.now();
+    const cutoff = now - DONE_WINDOW_MS;
+    const doneTs = await this.ctx.storage.get(`done:${key}`);
+    if (typeof doneTs === "number" && doneTs >= cutoff) {
+      await this._recordDrop(key, doneTs);
+      return new Response(JSON.stringify({ fresh: false, reason: "done" }), { headers: { "content-type": "application/json" } });
+    }
+    const legacyTs = await this.ctx.storage.get(key);
+    if (typeof legacyTs === "number" && legacyTs >= cutoff) {
+      await this._recordDrop(key, legacyTs);
+      return new Response(JSON.stringify({ fresh: false, reason: "legacy" }), { headers: { "content-type": "application/json" } });
+    }
+    const claimTs = await this.ctx.storage.get(`claim:${key}`);
+    if (typeof claimTs === "number") {
+      const age = now - claimTs;
+      if (age < ttl) {
+        await this._recordDrop(key, claimTs);
+        return new Response(JSON.stringify({ fresh: false, reason: "claim", claimAgeMs: age }), { headers: { "content-type": "application/json" } });
+      }
+      // Stale claim: recover.
+      await this._recordAlert(key, now);
+      await this.ctx.storage.put(`claim:${key}`, now);
+      for (const [k, v] of await this.ctx.storage.list()) {
+        if (typeof v === "number" && v < cutoff) await this.ctx.storage.delete(k);
+      }
+      return new Response(JSON.stringify({ fresh: true, recovered: true, claimAgeMs: age }), { headers: { "content-type": "application/json" } });
+    }
+    await this.ctx.storage.put(`claim:${key}`, now);
     for (const [k, v] of await this.ctx.storage.list()) {
       if (typeof v === "number" && v < cutoff) await this.ctx.storage.delete(k);
     }
-    return new Response(JSON.stringify({ fresh: true }), { headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ fresh: true, recovered: false }), { headers: { "content-type": "application/json" } });
   }
 }
 
 const DEDUP_TIMEOUT_MS = 5000;
+
+// Claim TTL (ms) from env, default 600000 (10 min, Cheji decision).
+function claimTtlMs(env) {
+  const v = Number(env && env.CLAIM_TTL_MS);
+  return Number.isFinite(v) && v > 0 ? v : CLAIM_TTL_MS_DEFAULT;
+}
 
 async function dedupCall(env, path, key) {
   // Empty-key guard (no-runs bug fix): never send an empty key to the
@@ -393,7 +516,8 @@ async function dedupCall(env, path, key) {
     throw new Error("dedup key must be a non-empty string");
   }
   const stub = env.DEDUP.get(env.DEDUP.idFromName("dedup"));
-  const call = stub.fetch(new Request(`https://dedup${path}`, { method: "POST", body: key }));
+  const url = path === "/claim" ? `https://dedup${path}?ttl=${claimTtlMs(env)}` : `https://dedup${path}`;
+  const call = stub.fetch(new Request(url, { method: "POST", body: key }));
   const res = await Promise.race([
     call,
     new Promise((_, reject) => setTimeout(() => reject(new Error("dedup timeout")), DEDUP_TIMEOUT_MS)),
@@ -402,11 +526,11 @@ async function dedupCall(env, path, key) {
   return res.json();
 }
 
-// True when this update is seen for the first time. Throws on any
-// storage error — the caller must fail closed (HTTP 500, no processing).
+// Claim result object: { fresh, recovered, reason?, claimAgeMs? }.
+// Throws on any storage error — the caller must fail closed (HTTP 500,
+// no processing).
 async function claimUpdate(env, key) {
-  const data = await dedupCall(env, "/claim", key);
-  return data.fresh === true;
+  return dedupCall(env, "/claim", key);
 }
 
 // Best-effort: frees a claim after processing definitively failed, so
@@ -419,6 +543,34 @@ async function releaseUpdate(env, key) {
     await dedupCall(env, "/release", key);
   } catch (e) {
     console.log("dedup release failed:", e);
+  }
+}
+
+// Best-effort: record a successful processing as done: (24h window) and
+// free the claim:. Never throws — a done-write failure must not turn a
+// delivered success into a 500 (that would cause a Telegram retry and,
+// after the TTL, a duplicate message).
+async function markDone(env, key) {
+  try {
+    await dedupCall(env, "/done", key);
+  } catch (e) {
+    console.log("dedup mark done failed:", e);
+  }
+}
+
+// Success-path finishing: mark done, and for a recovered orphan key try
+// once to tell the owner on Telegram (best-effort; a failed send never
+// changes the 200). The DO alert-log record itself is written at
+// re-claim time (see Dedup._recordAlert) so the recovery stays observable
+// with fake tokens, where no Telegram send can succeed.
+async function finishSuccess(env, key, recovered) {
+  await markDone(env, key);
+  if (!recovered) return;
+  try {
+    const owner = String(env.OWNER_CHAT_ID || "").split(",").map((s) => s.trim()).filter(Boolean)[0];
+    if (owner) await telegramSend(env, owner, `♻️ হারানো আপডেট ফিরে এসেছে (${key}) — TTL পার হওয়ার পর আবার প্রসেস হয়েছে।`);
+  } catch (e) {
+    console.log("orphan-recovered alert send failed:", e);
   }
 }
 
@@ -459,14 +611,15 @@ export default {
       return new Response("OK", { status: 200 });
     }
 
-    let fresh;
+    let claim;
     try {
-      fresh = await claimUpdate(env, dedupKey);
+      claim = await claimUpdate(env, dedupKey);
     } catch (e) {
       console.log("Dedup unavailable, failing closed:", e);
       return new Response("Dedup unavailable", { status: 500 });
     }
-    if (!fresh) return new Response("OK", { status: 200 });
+    if (!claim.fresh) return new Response("OK", { status: 200 });
+    const recovered = claim.recovered === true;
 
     // From here the update is claimed. A processing failure releases the
     // claim so a Telegram retry can run it; a success keeps it.
@@ -478,11 +631,13 @@ export default {
           await releaseUpdate(env, dedupKey);
           return new Response("GitHub dispatch failed", { status: 502 });
         }
+        await finishSuccess(env, dedupKey, recovered);
         return new Response("OK", { status: 200 });
       }
 
       const message = update.message;
       if (!message || !message.chat || !message.from) {
+        await finishSuccess(env, dedupKey, recovered);
         return new Response("OK", { status: 200 });
       }
 
@@ -495,6 +650,7 @@ export default {
       const text = String(message.text || "").trim();
       if (/^\/start(?:@\w+)?(?:\s|$)/i.test(text)) {
         await telegramSend(env, chatId, "GreatNews Bot চালু আছে। কমান্ড: /signal, /price, /news, /performance, /calendar, /forecast, /analysis");
+        await finishSuccess(env, dedupKey, recovered);
         return new Response("OK", { status: 200 });
       }
 
@@ -504,6 +660,7 @@ export default {
       const commandMatch = text.match(/^\/(signal|price|news|performance|calendar|forecast|fourcust|analysis|analyses)(?:@\w+)?(?:\s|$)/i);
       if (!commandMatch) {
         if (text.startsWith("/")) await telegramSend(env, chatId, "কমান্ড: /signal, /price, /news, /performance, /calendar, /forecast, /analysis");
+        await finishSuccess(env, dedupKey, recovered);
         return new Response("OK", { status: 200 });
       }
       let command = commandMatch[1].toLowerCase();
@@ -530,6 +687,7 @@ export default {
       }
       if (!pairGiven) {
         await telegramSendKeyboard(env, chatId, `📋 ${COMMAND_LABELS[command]} — কোন পেয়ার দেখতে চাও?`, pairKeyboard(command));
+        await finishSuccess(env, dedupKey, recovered);
         return new Response("OK", { status: 200 });
       }
 
@@ -546,6 +704,7 @@ export default {
           if (res.dispatch) {
             const ok = await dispatchToGitHub(env, chatId, "price", pair);
             if (!ok) await releaseUpdate(env, dedupKey);
+            else await finishSuccess(env, dedupKey, recovered);
             return new Response(ok ? "OK" : "GitHub dispatch failed", { status: ok ? 200 : 502 });
           }
           await telegramSend(env, chatId, res.text);
@@ -557,9 +716,11 @@ export default {
           // Non-gold pair: fall back to the GitHub dispatch path.
           const ok = await dispatchToGitHub(env, chatId, "price", pair);
           if (!ok) await releaseUpdate(env, dedupKey);
+          else await finishSuccess(env, dedupKey, recovered);
           return new Response(ok ? "OK" : "GitHub dispatch failed", { status: ok ? 200 : 502 });
         }
       }
+      await finishSuccess(env, dedupKey, recovered);
       return new Response("OK", { status: 200 });
     }
 
@@ -568,6 +729,7 @@ export default {
       await releaseUpdate(env, dedupKey);
       return new Response("GitHub dispatch failed", { status: 502 });
     }
+    await finishSuccess(env, dedupKey, recovered);
     return new Response("OK", { status: 200 });
     } catch (e) {
       await releaseUpdate(env, dedupKey);
