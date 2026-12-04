@@ -430,9 +430,20 @@ test("empty dedup key is never claimed: DO rejects it, nothing is stored", async
   assert.equal(emptyRelease.status, 500, "an empty release key must fail closed too");
   assert.equal(dedup._ctx._store.has(""), false);
   // A real key still claims fine after the rejected empty-key attempts.
+  // A+C stores the claim under "claim:<key>" (two-phase claim/done), not the raw key.
   const ok = await stub.fetch(new Request("https://dedup/claim", { method: "POST", body: "update:99" }));
   assert.equal((await ok.json()).fresh, true);
-  assert.equal(dedup._ctx._store.has("update:99"), true);
+  assert.equal(dedup._ctx._store.has("claim:update:99"), true, "a valid claim creates claim:<key>");
+  assert.equal(dedup._ctx._store.has("update:99"), false, "no raw-key entry under A+C");
+  assert.equal(dedup._ctx._store.has(""), false);
+  // A duplicate claim is rejected while the claim is fresh.
+  const dup = await stub.fetch(new Request("https://dedup/claim", { method: "POST", body: "update:99" }));
+  assert.equal((await dup.json()).fresh, false, "a duplicate claim must be rejected");
+  // Release removes exactly the claim, so the key can be claimed again.
+  await stub.fetch(new Request("https://dedup/release", { method: "POST", body: "update:99" }));
+  assert.equal(dedup._ctx._store.has("claim:update:99"), false, "release must remove the claim");
+  const again = await stub.fetch(new Request("https://dedup/claim", { method: "POST", body: "update:99" }));
+  assert.equal((await again.json()).fresh, true, "re-claim after release must be fresh");
   assert.equal(dedup._ctx._store.has(""), false);
 });
 
