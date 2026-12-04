@@ -6,10 +6,6 @@
   ],
   "now": [],
   "seen": [
-    "fee3532598b37d7a1a35",
-    "8880ce5d7cc9ef9af204",
-    "91d4ece5eca5c7d9bb45",
-    "93a602f6fe33ac426115",
     "411f995e8c1195d4a634",
     "8348c022e89cce09754f",
     "a55c53eb9af5419d7bf7",
@@ -605,13 +601,13 @@
     "b33b380ce927a7c6eb0e",
     "e908db93adfcac842ae5",
     "c22fd80e874df49c9625",
-    "f80bf37299e5770f0a3c"
+    "f80bf37299e5770f0a3c",
+    "1ac3f469bd0f60d8c94a",
+    "67cefe688006d2ea8551",
+    "c73da9bc31d8bb4e5561",
+    "f4492abd05e0f91b2c37"
   ],
   "seen_titles": [
-    "mcx gold prices rise rs 800 10g silver gains rs 1 100 kg despite us fed rate hike bets key levels to tra",
-    "ishares physical gold etf asx gldn how does this fund reach the gold price through another ishares product",
-    "gold rate today yellow metal falls near rs 1 24 000 silver slips by rs 2 000 amid strong dollar us fed rate hike bets",
-    "gold price forecast etf outflows threaten recovery ahead of us jobs data",
     "gold rises ahead of us jobs data as strong dollar limits gains",
     "gold futures close lower on strong us data fed tightening expectations",
     "gold holds above 3 600 fed rate hike bets keep gains in check fxstreet",
@@ -767,9 +763,13 @@
     "bitcoin loss boosts gold weak us jobs data may lift it to 3 950 analyst",
     "gold s big week bullion charges toward 4 300 as an oil truce rewrites the fed trade",
     "mcx gold prices crash 3 000 10g silver drops rs 7 100 kg ahead of us nonfarm data fed meeting key leve",
-    "gold weakens below 3 700 as fed bets and iran risks underpin usd ahead of us nfp"
+    "gold weakens below 3 700 as fed bets and iran risks underpin usd ahead of us nfp",
+    "gold prices plunge 2 7 as dollar hits 21 month high",
+    "silver etfs plunge over 4 gold etfs fall nearly 1 as bullion prices tumble ahead of us jobs data",
+    "gold prices suddenly fall deeply investors are following the fed s move",
+    "gold and silver crash on mcx after rbi s 50 bps rate hike comex gold and silver under pressure ahead of us jobs data"
   ],
-  "last_status": "2026-12-04T01:29:38.044698+00:00",
+  "last_status": "2026-12-04T09:44:29.058298+00:00",
   "last_calendar_date": "2026-12-04",
   "last_forecast_date": "2026-11-29",
   "last_analysis_date": "2026-11-29",
