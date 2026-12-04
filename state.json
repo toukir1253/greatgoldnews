@@ -526,7 +526,7 @@
         "net_R": -1.068
       }
     },
-    "last_check": "2026-12-04T08:14:44.561922+00:00",
+    "last_check": "2026-12-04T17:01:55.332651+00:00",
     "history": [
       {
         "pair": "EURUSD",
@@ -624,6 +624,13 @@
         "side": "SELL",
         "reason": "DAT entry drift 1.40 ATR exceeds 0.50 ATR limit",
         "at": "2026-12-03T16:57:28.248294+00:00"
+      },
+      {
+        "pair": "WTI",
+        "entry_bar": "2026-12-04 22:00:00+06:00",
+        "side": "BUY",
+        "reason": "DAT entry drift 2.88 ATR exceeds 0.50 ATR limit",
+        "at": "2026-12-04T17:01:55.332651+00:00"
       }
     ]
   },
